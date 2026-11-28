@@ -244,7 +244,6 @@ function hashStr(s) {
 const LEVEL_COUNT = 100;
 const INTRO = { 4: 'key', 9: 'switch', 15: 'warp', 22: 'ice', 30: 'spring', 38: 'arrow', 46: 'phase' };
 const UNLOCK = [['key', 4], ['switch', 9], ['warp', 15], ['ice', 22], ['spring', 30], ['arrow', 38], ['phase', 46]];
-const MAX_FEATS = 5;
 function levelParams(n) {
   const r = mulberry32(hashStr('stepfall:params:' + n));
   const finale = n === LEVEL_COUNT;
@@ -254,15 +253,13 @@ function levelParams(n) {
   const max = n < 8 ? 2 : (finale || (n >= 50 && r() < 0.2 + (n - 50) * 0.008)) ? 4 : 3;
   const W = Math.min(7, 4 + Math.floor(tiles / 6)), H = Math.min(8, 4 + Math.floor(tiles / 5));
   let feats = [];
-  if (INTRO[n]) feats.push(INTRO[n]);
-  else if (!breather) {
-    for (const [f, lv] of UNLOCK) if (n > lv && r() < Math.min(0.8, 0.3 + (n - lv) * 0.012)) feats.push(f);
-    if (n >= 60 && feats.includes('warp') && r() < 0.35) feats.push('warp');
-    if (feats.length > MAX_FEATS) {                                   // keep boards readable: drop a few at random
-      while (feats.length > MAX_FEATS) feats.splice(Math.floor(r() * feats.length), 1);
-    }
+  if (INTRO[n]) feats.push(INTRO[n]);                                // an intro level teaches its mechanic on its own
+  else {
+    // once introduced, a mechanic is on every level after it (breathers too, just on a smaller board)
+    for (const [f, lv] of UNLOCK) if (n > lv) feats.push(f);
+    for (let i = feats.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [feats[i], feats[j]] = [feats[j], feats[i]]; }
+    if (n >= 60 && !breather && r() < 0.35) feats.push('warp');
   }
-  if (finale) feats = ['key', 'switch', 'warp', 'ice', 'spring', 'arrow', 'phase'];
   const solids = n < 3 ? 0 : (r() < 0.4 ? 2 : 1);
   const { inDir, outDir } = levelDirs(n);
   return { n, tiles, max, W, H, feats, solids, inDir, outDir, breather, intro: INTRO[n] || null };
