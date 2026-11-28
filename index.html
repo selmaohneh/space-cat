@@ -122,6 +122,27 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 .mapkey span{display:flex;align-items:center;gap:5px}
 .k{width:11px;height:11px;border-radius:3px;display:inline-block;border:1px solid var(--line);background:rgba(255,255,255,.06)}
 .k.solved{background:#f5c46a;border-color:transparent}.k.cur{box-shadow:0 0 0 2px #fff}.k.open{border-color:var(--mint)}.k.locked{opacity:.35}
+
+/* swipes work anywhere on the screen, so keep the browser from scrolling / zooming */
+body{touch-action:none}
+.card{touch-action:pan-y}
+@media (max-width:480px){
+  #app{padding-left:max(6px,env(safe-area-inset-left));padding-right:max(6px,env(safe-area-inset-right))}
+}
+/* phones held sideways: info and buttons move to a side column, the board gets the full height */
+@media (orientation:landscape) and (max-height:560px){
+  #app{max-width:none;display:grid;grid-template-columns:minmax(150px,200px) 1fr;column-gap:10px;
+    grid-template-rows:auto auto auto auto 1fr;grid-template-areas:"head stage" "sub stage" "hud stage" "ctl stage" ". stage";
+    padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+  header{grid-area:head;flex-wrap:wrap}
+  .brand{font-size:19px}
+  #sub{grid-area:sub;flex-direction:column;align-items:flex-start;margin:10px 0 0}
+  #lvBox{flex-wrap:wrap}
+  .tag{margin-left:0}
+  #stage{grid-area:stage;min-height:0}
+  #hud{grid-area:hud;justify-content:flex-start;margin-top:10px}
+  #ctl{grid-area:ctl;justify-content:flex-start;margin-top:10px}
+}
 </style>
 </head>
 <body>
@@ -850,8 +871,8 @@ function resize() {
   if (PZ) lay = layoutFor(PZ);
 }
 function layoutFor(pz) {
-  let s = Math.min((VW - 16) / (pz.w + 0.15), (VH - 10) / (pz.h * 0.8 + 0.95));
-  s = Math.max(24, Math.min(s, 96));
+  let s = Math.min((VW - 4) / (pz.w + 0.15), (VH - 6) / (pz.h * 0.8 + 0.95));
+  s = Math.max(24, Math.min(s, 110));
   const rowH = s * 0.8, bw = pz.w * s, bh = pz.h * rowH + s * 0.6;
   return { s, rowH, ox: (VW - bw) / 2 + s / 2, oy: (VH - bh) / 2 + s * 0.45 + rowH / 2 };
 }
@@ -1264,7 +1285,7 @@ function afterMove() {
 /* =================== HUD & controls =================== */
 function updateHUD() {
   $('#keyStat').classList.toggle('has', G.hasKey);
-  $('#keyStat').style.display = PZ.tiles.some(t => t.key) ? '' : 'none';
+  $('#hud').style.display = PZ.tiles.some(t => t.key) ? '' : 'none';
   $('#lvNum').textContent = LV.n;
   $('#bestNum').textContent = solvedCount();
   const tags = [];
@@ -1368,11 +1389,15 @@ addEventListener('keydown', e => {
 });
 function cellAt(mx, my) { return [Math.round((mx - lay.ox) / lay.s), Math.round((my - lay.oy) / lay.rowH)]; }
 let pd = null;
-cv.addEventListener('pointerdown', e => { pd = { x: e.clientX, y: e.clientY }; SND.init(); });
-cv.addEventListener('pointerup', e => {
-  if (!pd || !G) return;
+// Swipe anywhere on the screen (not just the board); taps on buttons and open dialogs are left alone.
+const swipeable = e => !e.target.closest('button, .modal.open, a');
+addEventListener('pointerdown', e => { if (!swipeable(e)) { pd = null; return; } pd = { x: e.clientX, y: e.clientY }; SND.init(); });
+addEventListener('pointercancel', () => pd = null);
+addEventListener('pointerup', e => {
+  if (!pd || !G || document.querySelector('.modal.open')) { pd = null; return; }
   const dx = e.clientX - pd.x, dy = e.clientY - pd.y; pd = null;
   if (Math.hypot(dx, dy) > 22) { tryMove(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0)); return; }
+  if (e.target !== cv) return;
   const r = cv.getBoundingClientRect(), [x, y] = cellAt(e.clientX - r.left, e.clientY - r.top);
   for (let d = 0; d < 4; d++) if (G.px + DIRV[d][0] === x && G.py + DIRV[d][1] === y) { tryMove(d); return; }
 });
