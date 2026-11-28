@@ -206,8 +206,9 @@ function hashStr(s) {
    Sawtooth climb: boards grow steadily, every 5th level is a breather.
    Mechanics are introduced one at a time, then mixed in more and more. */
 const LEVEL_COUNT = 100;
-const INTRO = { 4: 'key', 9: 'switch', 15: 'warp' };
-const UNLOCK = [['key', 4], ['switch', 9], ['warp', 15]];
+const INTRO = { 4: 'key', 9: 'switch', 15: 'warp', 22: 'ice', 30: 'spring', 38: 'arrow', 46: 'phase' };
+const UNLOCK = [['key', 4], ['switch', 9], ['warp', 15], ['ice', 22], ['spring', 30], ['arrow', 38], ['phase', 46]];
+const MAX_FEATS = 5;
 function levelParams(n) {
   const r = mulberry32(hashStr('stepfall:params:' + n));
   const finale = n === LEVEL_COUNT;
@@ -216,13 +217,16 @@ function levelParams(n) {
   const tiles = Math.max(6, 6 + Math.round(16 * ramp) - (breather ? 3 : 0));
   const max = n < 8 ? 2 : (finale || (n >= 50 && r() < 0.2 + (n - 50) * 0.008)) ? 4 : 3;
   const W = Math.min(7, 4 + Math.floor(tiles / 6)), H = Math.min(8, 4 + Math.floor(tiles / 5));
-  const feats = [];
+  let feats = [];
   if (INTRO[n]) feats.push(INTRO[n]);
   else if (!breather) {
     for (const [f, lv] of UNLOCK) if (n > lv && r() < Math.min(0.8, 0.3 + (n - lv) * 0.012)) feats.push(f);
     if (n >= 60 && feats.includes('warp') && r() < 0.35) feats.push('warp');
+    if (feats.length > MAX_FEATS) {                                   // keep boards readable: drop a few at random
+      while (feats.length > MAX_FEATS) feats.splice(Math.floor(r() * feats.length), 1);
+    }
   }
-  if (finale) { feats.length = 0; feats.push('key', 'switch', 'warp'); }
+  if (finale) feats = ['key', 'switch', 'warp', 'ice', 'spring', 'arrow', 'phase'];
   const solids = n < 3 ? 0 : (r() < 0.4 ? 2 : 1);
   const { inDir, outDir } = levelDirs(n);
   return { n, tiles, max, W, H, feats, solids, inDir, outDir, breather, intro: INTRO[n] || null };
@@ -242,8 +246,11 @@ function levelDirs(n) {
 
 /* The generator walks a random route and builds the board under its feet:
    every time the walker lands on a cell it gets +1. The route itself is
-   therefore always a valid solution, and is stored as pz.path.
-   The start sits on the entry edge, the goal on the exit edge. */
+   therefore always a valid solution, and its player inputs are stored as pz.path.
+   The start sits on the entry edge, the goal on the exit edge.
+   Ice and springs move the walker on by themselves, exactly as they move the player;
+   arrows get their direction from the way the walker leaves them; phase colours are
+   handed out at the end to platforms the walker only ever used in one phase. */
 function generate(seed, L) {
   const rng = mulberry32(seed);
   for (let i = 0; i < 1500; i++) { const p = tryGen(rng, L); if (p) return p; }
@@ -266,46 +273,62 @@ function tryGen(rng, L) {
   const feats = L.feats.slice(), F = feats.length;
   const triggers = feats.map((f, i) => Math.max(1, Math.floor(L.tiles * (0.12 + 0.55 * (i + 0.5) / Math.max(1, F))) + R(2)));
   let fi = 0, lockAt = -1, hiddenLeft = 0, hiddenMade = 0;
+  let iceStrip = 0, iceExtra = 0, springExtra = 0, arrowExtra = 0;
+  let phase = 0, firstPress = -1, stepN = 0;
+  let force = null;                                   // { d, dist } while standing on ice / a spring
   const path = [];
   let prevK = null;
+  const visit = t => { if (t.type === 'num') { t.vp = (t.vp || 0) | (1 << phase); t.lastV = stepN; } };
+  const press = () => { phase ^= 1; if (firstPress < 0) firstPress = stepN; };
 
-  for (let step = 0; step < L.tiles * 10; step++) {
+  for (let step = 0; step < L.tiles * 12; step++) {
+    stepN++;
+    const cur = tiles.get(K(x, y));
     const pending = fi < F || lockAt >= 0 || hiddenLeft > 0;
     const done = numbered >= L.tiles && !pending;
-    if (done) {
+    if (done && !force) {
       const g = [];
       for (let d = 0; d < 4; d++) {
+        if (cur.arrow >= 0 && d !== cur.arrow) continue;
         const nx = x + DIRV[d][0], ny = y + DIRV[d][1];
         if (inB(nx, ny) && !tiles.has(K(nx, ny)) && onExit(nx, ny) && Math.abs(nx - start.x) + Math.abs(ny - start.y) > 2) g.push(d);
       }
       if (g.length && rng() < 0.8) {
         const d = g[R(g.length)];
         const gx = x + DIRV[d][0], gy = y + DIRV[d][1];
+        if (cur.arrow === -1) cur.arrow = d;
         tiles.set(K(gx, gy), { x: gx, y: gy, type: 'goal' });
         path.push(d);
-        return finalize(tiles, start, { x: gx, y: gy }, path, L, numbered, hiddenMade);
+        return finalize(rng, tiles, start, { x: gx, y: gy }, path, L, numbered, hiddenMade, firstPress);
       }
     }
     const opts = [];
-    for (let d = 0; d < 4; d++) {
-      const nx = x + DIRV[d][0], ny = y + DIRV[d][1];
-      if (!inB(nx, ny)) continue;
+    const cand = (d, dist, forced) => {
+      const nx = x + DIRV[d][0] * dist, ny = y + DIRV[d][1] * dist;
+      if (!inB(nx, ny)) return;
       const k = K(nx, ny), t = tiles.get(k);
       let w;
-      if (!t) { if (done) continue; w = numbered < L.tiles ? 1 : 0.8; }
-      else if (t.type === 'num') { if (t.n >= max) continue; w = t.n === 1 ? 1.25 : 0.75; }
-      else if (t.type === 'goal' || t.type === 'start' || t.type === 'switch') continue;
+      if (!t) { if (done && !forced) return; w = numbered < L.tiles ? 1 : 0.8; }
+      else if (t.type === 'num') { if (t.n >= max || t.arrow != null) return; w = t.n === 1 ? 1.25 : 0.75; }
+      else if (t.type === 'goal' || t.type === 'start' || t.type === 'switch') return;
+      else if (t.type === 'toggle') w = 0.8;
       else w = 0.4;
       if (k === prevK) w *= 0.3;
       if (done) w *= d === L.outDir ? 2.5 : d === OPP(L.outDir) ? 0.4 : 1;   // drift toward the exit
-      opts.push({ d, nx, ny, t, w });
-    }
+      opts.push({ d, nx, ny, t, w, dist });
+    };
+    if (force) cand(force.d, force.dist, true);
+    else for (let d = 0; d < 4; d++) if (!(cur.arrow >= 0) || d === cur.arrow) cand(d, 1, false);
     if (!opts.length) return null;
     let r = rng() * opts.reduce((a, o) => a + o.w, 0), o = opts[opts.length - 1];
     for (const q of opts) { r -= q.w; if (r <= 0) { o = q; break; } }
+    const wasForced = !!force, how = force ? (force.dist === 2 ? 'jump' : 'slide') : 'hop';
+    force = null;
+    if (cur.arrow === -1) cur.arrow = o.d;
     prevK = K(x, y);
-    path.push(o.d);
+    if (!wasForced) path.push(o.d);
 
+    let landed;
     if (!o.t) {
       let ev = null;
       if (fi < F && numbered >= triggers[fi]) ev = feats[fi];
@@ -333,37 +356,68 @@ function tryGen(rng, L) {
         continue;
       }
       const t = { x: o.nx, y: o.ny, type: 'num', n: 1 };
-      if (ev === 'switch') { t.type = 'switch'; delete t.n; fi++; hiddenLeft = 3 + R(2); }
-      else if (ev === 'lock') { t.type = 'lock'; delete t.n; t.lock = 1; lockAt = -1; }
-      else if (ev === 'key') { t.type = 'key'; delete t.n; t.key = 1; fi++; lockAt = numbered + 2 + R(3); }
-      else if (solidsLeft > 0 && numbered >= 2 && rng() < 0.12) { t.type = 'solid'; delete t.n; solidsLeft--; }
+      const special = typ => { t.type = typ; delete t.n; };
+      if (ev === 'switch') { special('switch'); fi++; hiddenLeft = 3 + R(2); }
+      else if (ev === 'lock') { special('lock'); t.lock = 1; lockAt = -1; }
+      else if (ev === 'key') { special('key'); t.key = 1; fi++; lockAt = numbered + 2 + R(3); }
+      else if (ev === 'ice') { special('ice'); fi++; iceStrip = 1 + R(2); iceExtra = 1 + R(2); }
+      else if (ev === 'spring') { special('spring'); fi++; springExtra = R(2); }
+      else if (ev === 'phase') { special('toggle'); fi++; press(); }
+      else if (ev === 'arrow') { t.arrow = -1; numbered++; fi++; arrowExtra = 1 + R(3); }
+      else if (how === 'slide' && iceStrip > 0) { special('ice'); iceStrip--; }
+      else if (iceExtra > 0 && numbered >= 2 && how === 'hop' && rng() < 0.12) { special('ice'); iceExtra--; }
+      else if (springExtra > 0 && numbered >= 2 && how === 'hop' && rng() < 0.1) { special('spring'); springExtra--; }
+      else if (solidsLeft > 0 && numbered >= 2 && rng() < 0.12) { special('solid'); solidsLeft--; }
       else {
         numbered++;
         if (hiddenLeft > 0) { t.hidden = 1; hiddenLeft--; hiddenMade++; }
+        else if (arrowExtra > 0 && rng() < 0.22) { t.arrow = -1; arrowExtra--; }
       }
       tiles.set(K(t.x, t.y), t);
-      x = t.x; y = t.y;
+      landed = t;
     } else {
-      const t = o.t;
-      if (t.type === 'num') t.n++;
-      x = o.nx; y = o.ny;
-      if (t.type === 'warp') { const p = tiles.get(t.p); x = p.x; y = p.y; prevK = null; }
+      landed = o.t;
+      if (landed.type === 'num') landed.n++;
+      else if (landed.type === 'toggle') press();
     }
+    x = o.nx; y = o.ny;
+    visit(landed);
+    if (landed.type === 'warp') { const p = tiles.get(landed.p); x = p.x; y = p.y; prevK = null; }
+    else if (landed.type === 'ice') force = { d: o.d, dist: 1 };
+    else if (landed.type === 'spring') force = { d: o.d, dist: 2 };
   }
   return null;
 }
 
-function finalize(tiles, start, goal, path, L, numbered, hiddenMade) {
+function finalize(rng, tiles, start, goal, path, L, numbered, hiddenMade, firstPress) {
   const nums = [...tiles.values()].filter(t => t.type === 'num');
-  const multi = nums.filter(t => t.n >= 2).length;
-  if (multi < Math.max(2, Math.ceil(nums.length * 0.3))) return null;
+  const plain = nums.filter(t => t.arrow == null);
+  const multi = plain.filter(t => t.n >= 2).length;
+  if (multi < Math.max(2, Math.ceil(plain.length * 0.3))) return null;
   if (numbered > L.tiles + 5) return null;
   if (L.feats.includes('switch') && hiddenMade < 2) return null;
+  if (L.feats.includes('arrow') && !nums.some(t => t.arrow >= 0)) return null;
+  if (L.feats.includes('ice') && ![...tiles.values()].some(t => t.type === 'ice')) return null;
+  if (L.feats.includes('phase')) {
+    // Colour platforms the walker only ever stood on in one phase. Insist on at least one
+    // red platform used after the first press, so the toggle has to be pressed back.
+    let blue = 0, redAfter = 0;
+    for (const t of plain) {
+      if (t.hidden) continue;
+      if (t.vp === 2 && rng() < 0.85) { t.ph = 1; blue++; }
+      else if (t.vp === 1) {
+        const after = t.lastV > firstPress;
+        if (rng() < (after ? 0.85 : 0.3)) { t.ph = 0; if (after) redAfter++; }
+      }
+    }
+    if (blue < 2 || redAfter < 1) return null;
+  }
   let mx = 99, my = 99, Mx = 0, My = 0;
   for (const t of tiles.values()) { mx = Math.min(mx, t.x); my = Math.min(my, t.y); Mx = Math.max(Mx, t.x); My = Math.max(My, t.y); }
   const sh = k => { const [a, b] = k.split(',').map(Number); return K(a - mx, b - my); };
   const list = [...tiles.values()].map(t => {
     const o = { ...t, x: t.x - mx, y: t.y - my };
+    delete o.vp; delete o.lastV;
     if (o.p) o.p = sh(o.p);
     return o;
   });
@@ -375,43 +429,63 @@ function finalize(tiles, start, goal, path, L, numbered, hiddenMade) {
 function newGame(pz) {
   const tiles = new Map();
   for (const t of pz.tiles) tiles.set(K(t.x, t.y), { ...t, gone: false, press: -1e9, pop: -1e9, rise: -1e9 });
-  return { pz, tiles, px: pz.start.x, py: pz.start.y, hasKey: false, swOn: false, moves: 0, status: 'play', why: '', face: pz.inDir, path: [] };
+  return { pz, tiles, px: pz.start.x, py: pz.start.y, hasKey: false, swOn: false, phase: 0, phT: -1e9, moves: 0, status: 'play', why: '', face: pz.inDir, path: [] };
 }
 function remaining(g) { let n = 0; for (const t of g.tiles.values()) if (t.type === 'num' && !t.gone && t.n > 0) n++; return n; }
 function enterable(g, x, y) {
   const t = g.tiles.get(K(x, y));
   if (!t || t.gone) return 'void';
   if (t.hidden && !g.swOn) return 'void';
+  if (t.ph != null && t.ph !== g.phase) return 'void';
   if (t.type === 'num' && t.n <= 0) return 'void';
   if (t.lock && !g.hasKey) return 'locked';
   if (t.type === 'goal' && remaining(g) > 0) return 'sealed';
   return 'ok';
 }
+// An arrow platform only lets you leave the way it points.
+function canLeave(g, d) { const t = g.tiles.get(K(g.px, g.py)); return !(t && t.arrow >= 0 && d !== t.arrow); }
 // Platforms that fall away as you step off: spent numbers, the start pad and a pulled lever.
 const crumbles = t => (t.type === 'num' && t.n <= 0) || t.type === 'start' || t.type === 'switch';
+/* One player input. Ice keeps you sliding the same way, a spring throws you two cells on;
+   both carry on into the void if there is nothing to land on. ev.chain lists every leg. */
 function step(g, d) {
   if (g.status !== 'play') return { err: 'over' };
-  const nx = g.px + DIRV[d][0], ny = g.py + DIRV[d][1];
+  if (!canLeave(g, d)) { g.face = d; return { err: 'arrow' }; }
+  let nx = g.px + DIRV[d][0], ny = g.py + DIRV[d][1];
   const why = enterable(g, nx, ny);
   g.face = d;
-  const ev = { from: { x: g.px, y: g.py }, to: { x: nx, y: ny } };
+  const ev = { from: { x: g.px, y: g.py }, to: { x: nx, y: ny }, chain: [] };
   const cur = g.tiles.get(K(g.px, g.py));
-  if (why !== 'ok') {
-    if (why === 'void') {                       // stepping into the void always ends the run
-      if (crumbles(cur)) { cur.gone = true; ev.crumble = cur; }
-      g.path.push(d); g.status = 'lost'; g.why = 'fell'; ev.fall = true;
-      return ev;
-    }
-    return { err: why };
-  }
+  if (why !== 'ok' && why !== 'void') return { err: why };
   if (crumbles(cur)) { cur.gone = true; ev.crumble = cur; }
-  const t = g.tiles.get(K(nx, ny));
-  ev.tile = t;
-  g.px = nx; g.py = ny; g.moves++; g.path.push(d);
+  g.path.push(d);
+  if (why === 'void') {                         // stepping into the void always ends the run
+    g.status = 'lost'; g.why = 'fell'; ev.fall = { ax: g.px, ay: g.py, bx: nx, by: ny };
+    return ev;
+  }
+  g.moves++;
+  let k = 'hop';
+  for (let guard = 0; guard < 64; guard++) {
+    const t = g.tiles.get(K(nx, ny));
+    ev.chain.push({ k, ax: g.px, ay: g.py, bx: nx, by: ny });
+    g.px = nx; g.py = ny; ev.tile = t;
+    if (t.type === 'ice' || t.type === 'spring') {
+      const dist = t.type === 'ice' ? 1 : 2;
+      const mx = g.px + DIRV[d][0] * dist, my = g.py + DIRV[d][1] * dist, w = enterable(g, mx, my);
+      if (t.type === 'spring') ev.spring = true; else ev.slide = true;
+      if (w === 'void') { g.status = 'lost'; g.why = 'fell'; ev.fall = { ax: g.px, ay: g.py, bx: mx, by: my, jump: dist === 2 }; return ev; }
+      if (w !== 'ok') break;                     // blocked by a lock or a sealed flag: stay put
+      nx = mx; ny = my; k = dist === 2 ? 'jump' : 'slide';
+      continue;
+    }
+    break;
+  }
+  const t = ev.tile;
   if (t.type === 'num') t.n--;
   else if (t.type === 'key') { if (t.key) { t.key = 0; g.hasKey = true; ev.key = t; } }
   else if (t.type === 'lock') { if (t.lock) { t.lock = 0; g.hasKey = false; ev.unlock = t; } }
   else if (t.type === 'switch') { if (!g.swOn) { g.swOn = true; ev.sw = t; } }
+  else if (t.type === 'toggle') { g.phase ^= 1; ev.toggle = t; }
   else if (t.type === 'warp') { const p = g.tiles.get(t.p); g.px = p.x; g.py = p.y; ev.warp = p; }
   else if (t.type === 'goal') g.status = 'won';
   return ev;
@@ -442,7 +516,7 @@ let trans = null;                        // leap-to-next-level transition
 let lay = { s: 60, rowH: 48, ox: 0, oy: 0 }, VW = 0, VH = 0, DPR = 1;
 const now = () => performance.now();
 const later = (ms, fn) => timers.push({ at: now() + ms, fn });
-const NAMES = { key: 'Key & lock', switch: 'Lever', warp: 'Warps' };
+const NAMES = { key: 'Key & lock', switch: 'Lever', warp: 'Warps', ice: 'Ice', spring: 'Spring', arrow: 'Arrows', phase: 'Red / blue' };
 
 /* =================== sound =================== */
 const SND = {
@@ -478,6 +552,9 @@ const SND = {
   win() { [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => this.tone(f, 0.45, 'triangle', 0.09, 0, i * 0.09)); },
   fall() { this.tone(620, 0.85, 'sine', 0.1, 0.12); this.noise(0.6, 0.06, 1200, 0.1); },
   leap() { this.tone(300, 0.55, 'sine', 0.09, 2.6); this.tone(600, 0.5, 'triangle', 0.03, 2, 0.05); this.noise(0.45, 0.04, 2500); },
+  slide() { this.noise(0.28, 0.07, 3200); this.tone(1200, 0.25, 'sine', 0.03, 1.4); },
+  boing() { this.tone(160, 0.32, 'sine', 0.12, 3.2); this.tone(320, 0.22, 'triangle', 0.04, 2.5, 0.03); },
+  toggle(ph) { const b = ph ? 440 : 330; this.tone(b, 0.1, 'square', 0.04); this.tone(b * 1.5, 0.25, 'triangle', 0.08, 0, 0.07); },
   lose() { this.tone(330, 0.7, 'triangle', 0.1, 0.45); this.tone(247, 0.8, 'sine', 0.07, 0.5, 0.15); }
 };
 
@@ -485,6 +562,7 @@ const SND = {
 const NUMC = { 0: ['#958cad', '#5d5577'], 1: ['#ffe6bd', '#d8a76a'], 2: ['#ffc28f', '#d7804a'], 3: ['#ff9384', '#c45a55'], 4: ['#ee93d8', '#9c4f93'] };
 const WARPC = ['#b18cff', '#ff7ac8', '#6cc4ff'];
 const SWC = '#5ef2c9';
+const PHC = ['#ff5f74', '#4fa3ff'];               // red, blue phase platforms
 
 function shade(hex, a) {
   const n = parseInt(hex.slice(1), 16); let r = n >> 16, g = n >> 8 & 255, b = n & 255;
@@ -582,6 +660,63 @@ function drawJoystick(c, cx, cy, s, t, o) {
   c.shadowBlur = 0;
 }
 
+/* Arrow chevron pointing in direction d. */
+function drawArrow(c, cx, cy, s, d, col) {
+  c.save(); c.translate(cx, cy); c.rotate(d * Math.PI / 2); c.scale(1, d % 2 ? 1 : 0.85);
+  c.fillStyle = col; c.beginPath();
+  c.moveTo(0, -s * 0.2); c.lineTo(s * 0.17, -s * 0.01); c.lineTo(s * 0.06, -s * 0.01); c.lineTo(s * 0.06, s * 0.17);
+  c.lineTo(-s * 0.06, s * 0.17); c.lineTo(-s * 0.06, -s * 0.01); c.lineTo(-s * 0.17, -s * 0.01); c.closePath(); c.fill();
+  c.restore();
+}
+/* Ice: glossy streaks and a twinkle. */
+function drawIce(c, x, y, w, h, r, s, tm) {
+  c.save(); rr(c, x, y, w, h, r); c.clip();
+  c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineCap = 'round';
+  const sh = ((tm * 0.00025) % 1.6) - 0.3;
+  c.lineWidth = s * 0.05; c.beginPath(); c.moveTo(x + w * (sh - 0.1), y + h * 1.1); c.lineTo(x + w * (sh + 0.25), y - h * 0.1); c.stroke();
+  c.lineWidth = s * 0.022; c.beginPath(); c.moveTo(x + w * (sh + 0.12), y + h * 1.1); c.lineTo(x + w * (sh + 0.47), y - h * 0.1); c.stroke();
+  c.strokeStyle = 'rgba(79,156,204,.45)'; c.lineWidth = s * 0.018;
+  c.beginPath(); c.moveTo(x + w * 0.2, y + h * 0.7); c.lineTo(x + w * 0.45, y + h * 0.62);
+  c.moveTo(x + w * 0.55, y + h * 0.32); c.lineTo(x + w * 0.82, y + h * 0.24); c.stroke();
+  c.restore();
+  const tw = 0.5 + 0.5 * Math.sin(tm * 0.005 + x);
+  c.fillStyle = `rgba(255,255,255,${0.5 + 0.5 * tw})`;
+  starPath(c, x + w * 0.76, y + h * 0.66, s * (0.05 + 0.03 * tw), s * 0.018); c.fill();
+}
+/* Spring: a coil with a red pad; it squashes and rebounds after use (age = ms since last bounce). */
+function drawSpring(c, cx, cy, s, age) {
+  stoneRivets(c, cx - s * 0.43, cy - s * 0.34, s * 0.86, s * 0.68, s);
+  const k = age >= 0 && age < 450 ? Math.sin(age / 450 * Math.PI * 3) * Math.exp(-age / 200) : 0;
+  const base = cy + s * 0.16, top = cy - s * 0.12 - k * s * 0.12;
+  c.fillStyle = 'rgba(30,36,70,.35)'; c.beginPath(); c.ellipse(cx, base, s * 0.2, s * 0.07, 0, 0, 7); c.fill();
+  c.strokeStyle = '#e6e9f5'; c.lineWidth = s * 0.035; c.lineCap = 'round';
+  c.beginPath();
+  const n = 4;
+  for (let i = 0; i <= n * 2; i++) { const yy = base + (top - base) * i / (n * 2); c.lineTo(cx + (i % 2 ? 1 : -1) * s * 0.11, yy); }
+  c.stroke();
+  c.shadowColor = 'rgba(255,90,80,.6)'; c.shadowBlur = s * 0.12;
+  const g = c.createLinearGradient(0, top - s * 0.08, 0, top + s * 0.05);
+  g.addColorStop(0, '#ff9c8a'); g.addColorStop(1, '#e2463f');
+  c.fillStyle = g; c.beginPath(); c.ellipse(cx, top, s * 0.19, s * 0.07, 0, 0, 7); c.fill();
+  c.shadowBlur = 0;
+  c.fillStyle = 'rgba(255,255,255,.55)'; c.beginPath(); c.ellipse(cx - s * 0.06, top - s * 0.02, s * 0.06, s * 0.018, 0, 0, 7); c.fill();
+}
+/* Phase toggle: a big round button lit in the colour that is solid right now. */
+function drawToggle(c, cx, cy, s, tm, ph) {
+  stoneRivets(c, cx - s * 0.43, cy - s * 0.34, s * 0.86, s * 0.68, s);
+  const pulse = 0.5 + 0.5 * Math.sin(tm * 0.006);
+  c.fillStyle = '#2b3157'; c.beginPath(); c.ellipse(cx, cy + s * 0.04, s * 0.25, s * 0.15, 0, 0, 7); c.fill();
+  // the other colour peeks out as a thin ring
+  c.fillStyle = PHC[1 - ph]; c.beginPath(); c.ellipse(cx, cy + s * 0.02, s * 0.21, s * 0.125, 0, 0, 7); c.fill();
+  c.shadowColor = PHC[ph]; c.shadowBlur = s * (0.12 + 0.18 * pulse);
+  const g = c.createRadialGradient(cx - s * 0.05, cy - s * 0.04, s * 0.01, cx, cy, s * 0.18);
+  g.addColorStop(0, '#fff'); g.addColorStop(0.35, PHC[ph]); g.addColorStop(1, shade(PHC[ph], -0.35));
+  c.fillStyle = g; c.beginPath(); c.ellipse(cx, cy - s * 0.01, s * 0.16, s * 0.095, 0, 0, 7); c.fill();
+  c.shadowBlur = 0;
+  c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineWidth = s * 0.025; c.lineCap = 'round';
+  c.beginPath(); c.arc(cx, cy - s * 0.01, s * 0.06, -2.2, 0.6 + Math.PI * 0.6); c.stroke();
+}
+
 /* Draw one platform centred on (cx,cy). o: {tm, swOn, sealed, hl, alpha, ghost, under} */
 function drawTile(c, t, cx, cy, s, o) {
   const w = s * 0.86, h = s * 0.68, th = s * 0.2, r = s * 0.15, x = cx - w / 2, y = cy - h / 2, tm = o.tm;
@@ -589,9 +724,11 @@ function drawTile(c, t, cx, cy, s, o) {
   c.globalAlpha = o.alpha == null ? 1 : o.alpha;
   if (o.ghost) {
     c.setLineDash([s * 0.08, s * 0.06]); c.lineWidth = Math.max(1.5, s * 0.03);
-    c.strokeStyle = 'rgba(94,242,201,.55)'; rr(c, x, y + th * 0.6, w, h, r);
-    c.fillStyle = 'rgba(94,242,201,.06)'; c.fill(); c.stroke(); c.setLineDash([]);
-    c.fillStyle = 'rgba(94,242,201,.55)'; c.font = `800 ${s * 0.3}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    const gc = o.gc || '94,242,201';
+    c.strokeStyle = `rgba(${gc},.55)`; rr(c, x, y + th * 0.6, w, h, r);
+    c.fillStyle = `rgba(${gc},.06)`; c.fill(); c.stroke(); c.setLineDash([]);
+    if (t.arrow >= 0) { drawArrow(c, cx, cy + th * 0.6, s, t.arrow, `rgba(${gc},.55)`); c.restore(); return; }
+    c.fillStyle = `rgba(${gc},.55)`; c.font = `800 ${s * 0.3}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.fillText(t.n, cx, cy + th * 0.6 + s * 0.02);
     c.restore(); return;
   }
@@ -601,7 +738,8 @@ function drawTile(c, t, cx, cy, s, o) {
   else if (t.type === 'start') { top = '#f4f1fa'; side = '#3d3856'; }
   else if (t.type === 'goal') { if (o.sealed) { top = '#a39dbd'; side = '#5f5979'; } else { top = '#ffe58f'; side = '#c2952a'; } }
   else if (t.type === 'warp') { top = '#2f2852'; side = '#1a1533'; }
-  else if (t.type === 'switch') { top = '#aab7da'; side = '#59668f'; }
+  else if (t.type === 'switch' || t.type === 'spring' || t.type === 'toggle') { top = '#aab7da'; side = '#59668f'; }
+  else if (t.type === 'ice') { top = '#c9f1ff'; side = '#4f9ccc'; }
 
   // soft shadow far below: platforms float
   c.fillStyle = 'rgba(6,3,18,.3)';
@@ -636,13 +774,19 @@ function drawTile(c, t, cx, cy, s, o) {
       c.restore();
     }
   }
+  else if (t.type === 'ice') drawIce(c, x, y, w, h, r, s, tm);
+  else if (t.type === 'spring') drawSpring(c, cx, cy, s, tm - (t.press || -1e9));
+  else if (t.type === 'toggle') drawToggle(c, cx, cy, s, tm, o.phase || 0);
   else if (t.key || t.lock) {
     stoneRivets(c, x, y, w, h, s);
     if (t.key) drawKey(c, cx + s * 0.02, cy + s * 0.01, s * 0.62, -0.35);
     else drawPadlock(c, cx, cy + s * 0.02, s * 0.62);
   }
   else if (t.type === 'num') {
-    if (t.n > 0) {
+    if (t.n > 0 && t.arrow >= 0) {
+      const pp = Math.min(1, (tm - t.pop) / 260), sc = pp < 1 ? 1 + 0.4 * (1 - pp) * (1 - pp) : 1;
+      c.save(); c.translate(cx, cy); c.scale(sc, sc); drawArrow(c, 0, 0, s, t.arrow, 'rgba(70,36,36,.82)'); c.restore();
+    } else if (t.n > 0) {
       const pp = Math.min(1, (tm - t.pop) / 260), sc = pp < 1 ? 1 + 0.4 * (1 - pp) * (1 - pp) : 1;
       c.save(); c.translate(cx, cy + s * 0.015); c.scale(sc, sc);
       c.fillStyle = t.n >= 4 ? 'rgba(255,255,255,.92)' : 'rgba(70,36,36,.82)';
@@ -682,6 +826,11 @@ function drawTile(c, t, cx, cy, s, o) {
     }
     c.fillStyle = col; c.beginPath(); c.arc(0, 0, s * 0.035, 0, 7); c.fill();
     c.restore();
+  }
+  if (t.ph != null) {
+    c.strokeStyle = PHC[t.ph]; c.lineWidth = Math.max(2, s * 0.045);
+    rr(c, x + s * 0.03, y + s * 0.03, w - s * 0.06, h - s * 0.06, r * 0.8); c.stroke();
+    c.fillStyle = PHC[t.ph]; c.beginPath(); c.arc(x + w * 0.14, y + h * 0.2, s * 0.045, 0, 7); c.fill();
   }
   if (o.hl) {
     const p = 0.5 + 0.5 * Math.sin(tm * 0.006);
@@ -743,7 +892,7 @@ function frame(tm) {
     if (G.status === 'play' && !animating(tm)) {
       for (let d = 0; d < 4; d++) {
         const x = G.px + DIRV[d][0], y = G.py + DIRV[d][1];
-        if (enterable(G, x, y) === 'ok') nb.set(K(x, y), d);
+        if (canLeave(G, d) && enterable(G, x, y) === 'ok') nb.set(K(x, y), d);
       }
     }
     drawBoard(G, lay, 0, 0, tm, nb);
@@ -762,6 +911,13 @@ function drawBoard(g, L, ox, oy, tm, nb) {
     let [cx, cy] = scrL(L, t.x, t.y);
     cx += ox; cy += oy + bob(t.x, t.y, tm, s);
     if (t.hidden && (!g.swOn || tm < t.rise)) { drawTile(ctx, t, cx, cy, s, { tm, ghost: true }); continue; }
+    if (t.ph != null) {
+      const p = Math.min(1, Math.max(0, (tm - g.phT) / 300)), on = t.ph === g.phase;
+      if (!on || p < 1) drawTile(ctx, t, cx, cy, s, { tm, ghost: true, gc: t.ph ? '79,163,255' : '255,95,116', alpha: on ? 1 - p : Math.max(0.2, p) });
+      if (!on && p >= 1) continue;
+      if (!on) { drawTile(ctx, t, cx, cy + p * s * 0.14, s, { tm, alpha: 1 - p }); continue; }
+      if (p < 1) { drawTile(ctx, t, cx, cy + (1 - p) * s * 0.14, s, { tm, alpha: p }); continue; }
+    }
     let alpha = 1;
     if (t.hidden) {
       const p = Math.min(1, (tm - t.rise) / 420);
@@ -777,7 +933,7 @@ function drawBoard(g, L, ox, oy, tm, nb) {
     const k = K(t.x, t.y);
     const hl = nb && nb.has(k) ? (hover === k ? 1 : 0.45) : 0;
     const isSealed = t.type === 'goal' && sealed;
-    drawTile(ctx, t, cx, cy, s, { tm, swOn: g.swOn, sealed: isSealed, hl, alpha });
+    drawTile(ctx, t, cx, cy, s, { tm, swOn: g.swOn, phase: g.phase, sealed: isSealed, hl, alpha });
   }
 }
 function drawFallers(tm) {
@@ -862,6 +1018,13 @@ function playerScreen(tm) {
       const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
       x = seg.ax + (seg.bx - seg.ax) * e; y = seg.ay + (seg.by - seg.ay) * e;
       lift = Math.sin(p * Math.PI) * s * 0.36; sq = -Math.sin(p * Math.PI) * 0.12;
+    } else if (seg.k === 'slide') {
+      x = seg.ax + (seg.bx - seg.ax) * p; y = seg.ay + (seg.by - seg.ay) * p;
+      sq = 0.06;
+    } else if (seg.k === 'jump') {
+      const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      x = seg.ax + (seg.bx - seg.ax) * e; y = seg.ay + (seg.by - seg.ay) * e;
+      lift = Math.sin(p * Math.PI) * s * 1.1; sq = -Math.sin(p * Math.PI) * 0.18;
     } else if (seg.k === 'fall') {
       const q = Math.min(1, p / 0.25), e = 1 - (1 - q) * (1 - q);
       x = seg.ax + (seg.bx - seg.ax) * e * 0.85; y = seg.ay + (seg.by - seg.ay) * e * 0.85;
@@ -1021,19 +1184,34 @@ function crumbleFx(tile, tm) {
 }
 function animateEvent(ev) {
   const tm = now(), HOP = 150, s = lay.s;
+  const DUR = { hop: HOP, slide: 110, jump: 320 };
+  segs = []; let T = 0;
+  for (const c of ev.chain) {
+    const dur = DUR[c.k];
+    segs.push({ ...c, t0: tm + T, dur });
+    if (c.k !== 'hop') {                         // a little puff where the ice / spring threw us
+      const at = T, [px, py] = scr(c.ax, c.ay), k = c.k;
+      later(at, () => { if (k === 'jump') { SND.boing(); const sp = G.tiles.get(K(c.ax, c.ay)); if (sp) sp.press = now(); }
+        else SND.slide();
+        burst(px, py + s * 0.1, k === 'jump' ? 10 : 5, k === 'jump' ? ['#ff9c8a', '#fff'] : ['#dff6ff', '#fff'], { v: 70, g: 40, life: 0.4, s: s * 0.025 }); });
+    }
+    T += dur;
+  }
   if (ev.fall) {
-    segs = [{ k: 'fall', ax: ev.from.x, ay: ev.from.y, bx: ev.to.x, by: ev.to.y, t0: tm, dur: 900 }];
+    const f = ev.fall;
+    segs.push({ k: 'fall', ax: f.ax, ay: f.ay, bx: f.bx, by: f.by, t0: tm + T, dur: 900 });
+    if (f.jump) later(T, () => SND.boing()); else if (T) later(T, () => SND.slide());
     if (ev.crumble) crumbleFx(ev.crumble, tm);
-    later(140, () => SND.fall());
-    later(950, () => SND.lose());
+    later(T + 140, () => SND.fall());
+    later(T + 950, () => SND.lose());
     return;
   }
-  segs = [{ k: 'hop', ax: ev.from.x, ay: ev.from.y, bx: ev.to.x, by: ev.to.y, t0: tm, dur: HOP }];
-  if (ev.warp) segs.push({ k: 'warp', ax: ev.to.x, ay: ev.to.y, bx: ev.warp.x, by: ev.warp.y, t0: tm + HOP, dur: 380 });
+  if (ev.warp) segs.push({ k: 'warp', ax: ev.tile.x, ay: ev.tile.y, bx: ev.warp.x, by: ev.warp.y, t0: tm + T, dur: 380 });
   if (ev.crumble) crumbleFx(ev.crumble, tm);
   const t = ev.tile, rem = remaining(G), tot = PZ.tiles.filter(q => q.type === 'num').length;
-  if (ev.sw) { ev.tile.flip = tm + HOP; let i = 0; for (const h of G.tiles.values()) if (h.hidden) h.rise = tm + HOP + 260 + (i++) * 110; }
-  later(HOP, () => {
+  if (ev.sw) { ev.tile.flip = tm + T; let i = 0; for (const h of G.tiles.values()) if (h.hidden) h.rise = tm + T + 260 + (i++) * 110; }
+  if (ev.toggle) G.phT = tm + T;
+  later(T, () => {
     landT = now();
     if (t.type === 'num') { t.press = now(); t.pop = now(); }
     const [cx, cy] = scr(t.x, t.y);
@@ -1044,6 +1222,13 @@ function animateEvent(ev) {
     if (ev.sw) {
       SND.sw();
       for (const h of G.tiles.values()) if (h.hidden) { const hp = scr(h.x, h.y); later(h.rise - now() + 200, () => burst(hp[0], hp[1], 12, [SWC, '#c8fff0'], { v: 90, g: 60, life: 0.6, s: s * 0.03 })); }
+    }
+    if (ev.toggle) {
+      SND.toggle(G.phase);
+      burst(cx, cy, 14, [PHC[G.phase], '#fff'], { v: 110, g: 60, life: 0.5, s: s * 0.03 });
+      for (const h of G.tiles.values()) if (h.ph === G.phase && !h.gone && (h.type !== 'num' || h.n > 0)) {
+        const hp = scr(h.x, h.y); later(150, () => burst(hp[0], hp[1], 8, [PHC[h.ph], '#fff'], { v: 70, g: 60, life: 0.5, s: s * 0.025 }));
+      }
     }
     if (ev.warp) {
       SND.warp();
@@ -1056,7 +1241,7 @@ function animateEvent(ev) {
       const gp = scr(PZ.goal.x, PZ.goal.y); burst(gp[0], gp[1], 24, ['#ffe58f', '#fff'], { v: 120, g: -40, life: 1, s: s * 0.035 });
     }
   });
-  if (G.status === 'won') later(HOP, () => {
+  if (G.status === 'won') later(T, () => {
     winT = now(); SND.win();
     const [cx, cy] = scr(t.x, t.y);
     const cols = ['#ffd66b', '#ff8f7e', '#5ef2c9', '#b18cff', '#6cc4ff', '#fff'];
@@ -1141,6 +1326,11 @@ function buildLegend() {
     [{ type: 'switch' }, 'Lever', 'raises the dashed platforms'],
     [{ type: 'key', key: 1 }, 'Key', 'land on it to pick it up'],
     [{ type: 'lock', lock: 1 }, 'Lock', 'needs the key to enter'],
+    [{ type: 'ice' }, 'Ice', 'you slide on until you land'],
+    [{ type: 'spring' }, 'Spring', 'bounces you 2 cells on'],
+    [{ type: 'num', n: 1, arrow: 1 }, 'Arrow', 'leave only the way it points'],
+    [{ type: 'toggle' }, 'Toggle', 'swaps red and blue platforms'],
+    [{ type: 'num', n: 1, ph: 0 }, 'Red / blue', 'solid only while lit'],
   ];
   const el = $('#legend'); el.innerHTML = '';
   for (const [t, a, b] of items) {
