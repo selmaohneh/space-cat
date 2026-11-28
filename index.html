@@ -54,15 +54,13 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .seg button.on{background:rgba(255,255,255,.13);color:var(--ink)}
 #stage{position:relative;flex:1;min-height:220px;touch-action:none}
 #cv{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;outline:none}
-#hud{display:flex;gap:8px;justify-content:center;margin-top:4px}
+#hud{display:flex;gap:8px;justify-content:center;margin:4px 0 2px}
 .stat{display:flex;align-items:center;gap:7px;padding:6px 12px;border-radius:16px;background:var(--glass);border:1px solid var(--line);transition:.3s}
 .stat b{font-size:17px;font-variant-numeric:tabular-nums;min-width:1ch;text-align:center}
 .stat span{font-size:11px;color:var(--mut);font-weight:800;text-transform:uppercase;letter-spacing:.07em}
 .stat svg{width:20px;height:20px;flex:none}
 #keyStat{opacity:.3}
 #keyStat.has{opacity:1;border-color:rgba(255,214,107,.55);box-shadow:0 0 22px rgba(255,214,107,.25)}
-#ctl{display:flex;gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap;min-height:38px;align-items:center}
-#ctl .note{color:var(--mut);font-size:13px;font-weight:700}
 kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px}
 
 .modal{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(8,5,20,.55);
@@ -136,7 +134,7 @@ body{touch-action:none}
 /* phones held sideways: info and buttons move to a side column, the board gets the full height */
 @media (orientation:landscape) and (max-height:560px){
   #app{max-width:none;display:grid;grid-template-columns:minmax(150px,200px) 1fr;column-gap:10px;
-    grid-template-rows:auto auto auto auto 1fr;grid-template-areas:"head stage" "sub stage" "hud stage" "ctl stage" ". stage";
+    grid-template-rows:auto auto auto 1fr;grid-template-areas:"head stage" "sub stage" "hud stage" ". stage";
     padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
   header{grid-area:head;flex-wrap:wrap}
   .brand{font-size:19px}
@@ -145,7 +143,6 @@ body{touch-action:none}
   .tag{margin-left:0}
   #stage{grid-area:stage;min-height:0}
   #hud{grid-area:hud;justify-content:flex-start;flex-wrap:wrap;margin-top:10px}
-  #ctl{grid-area:ctl;justify-content:flex-start;margin-top:10px}
 }
 </style>
 </head>
@@ -186,7 +183,6 @@ body{touch-action:none}
       <svg viewBox="0 0 24 24"><circle cx="7" cy="12" r="4.2" fill="none" stroke="#ffd34d" stroke-width="2.6"/><path d="M11 12h10M17 12v3.5M20 12v2.5" stroke="#ffd34d" stroke-width="2.6" stroke-linecap="round"/></svg>
     </div>
   </div>
-  <div id="ctl"></div>
 </div>
 
 <div class="modal" id="mapM">
@@ -219,7 +215,7 @@ body{touch-action:none}
       <li>Hop to a <b>neighbouring</b> platform: no diagonals.</li>
       <li>Each landing lowers its number by one. At <b>0</b> it crumbles as you leave.</li>
       <li>Crumble every number, then reach the <b>flag</b> on the edge to leap into the next level.</li>
-      <li>A step into the <b>void</b> is a fall. Press Enter to retry the level.</li>
+      <li>A step into the <b>void</b> is a fall: the level resets and a rocket flies you back to the start.</li>
     </ol>
     <div class="legend" id="legend"></div>
     <div class="row" id="helpBtns"></div>
@@ -1358,14 +1354,9 @@ function updateHUD() {
   $('#bestNum').textContent = solvedCount();
   const tags = [];
   if (LV.breather) tags.push('<span class="tag calm">breather</span>');
-  if (LV.intro) tags.push(`<span class="tag new">new: ${NAMES[LV.intro]}</span>`);
   $('#lvTags').innerHTML = tags.join('');
 }
 function btn(label, fn, cls = '') { const b = document.createElement('button'); b.className = 'btn ' + cls; b.innerHTML = label; b.onclick = () => { SND.init(); fn(); }; return b; }
-function renderCtl() {
-  const el = $('#ctl'); el.innerHTML = '';
-  el.append(btn('↻ Restart level', retry, 'small'));
-}
 
 /* =================== levels =================== */
 function loadLevel(n) {
@@ -1374,7 +1365,7 @@ function loadLevel(n) {
   G = newGame(PZ);
   segs = []; queued = null; timers = []; fallers = []; hover = null;
   lay = layoutFor(PZ);
-  updateHUD(); renderCtl();
+  updateHUD();
 }
 function retry() { if (trans) return; loadLevel(LV.n); }
 /* After a fall the level rebuilds itself and the cat comes flying back up on a little rocket. */
