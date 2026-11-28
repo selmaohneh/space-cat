@@ -474,7 +474,7 @@ function finalize(rng, tiles, start, goal, path, L, numbered, hiddenMade, firstP
 function newGame(pz) {
   const tiles = new Map();
   for (const t of pz.tiles) tiles.set(K(t.x, t.y), { ...t, gone: false, press: -1e9, pop: -1e9, rise: -1e9 });
-  return { pz, tiles, px: pz.start.x, py: pz.start.y, hasKey: false, swOn: false, phase: 0, phT: -1e9, bornT: -1e9, moves: 0, status: 'play', why: '', face: pz.inDir, path: [] };
+  return { pz, tiles, px: pz.start.x, py: pz.start.y, hasKey: false, swOn: false, phase: 0, phT: -1e9, moves: 0, status: 'play', why: '', face: pz.inDir, path: [] };
 }
 function remaining(g) { let n = 0; for (const t of g.tiles.values()) if (t.type === 'num' && !t.gone && t.n > 0) n++; return n; }
 function enterable(g, x, y) {
@@ -982,7 +982,7 @@ function drawBoard(g, L, ox, oy, tm, nb) {
       if (p < 1) { drawTile(ctx, t, cx, cy + (1 - p) * s * 0.14, s, { tm, alpha: p }); continue; }
     }
     let alpha = 1;
-    const bq = (tm - g.bornT - (t.x + t.y) * 25) / 260;          // rebuilding after a fall
+    const bq = t.born == null ? 1 : (tm - t.born) / 260;         // crumbled platforms coming back after a fall
     if (bq < 1) { if (bq <= 0) continue; alpha = bq; cy -= (1 - bq) * (1 - bq) * s * 0.5; }
     if (t.hidden) {
       const p = Math.min(1, (tm - t.rise) / 420);
@@ -1380,9 +1380,18 @@ function retry() { if (trans) return; loadLevel(LV.n); }
 /* After a fall the level rebuilds itself and the cat comes flying back up on a little rocket. */
 function respawn() {
   if (trans || !G || G.status !== 'lost') return;
+  const old = G;
   loadLevel(LV.n);
   const tm = now();
-  G.bornT = tm;
+  // Only what changed comes back: crumbled platforms drop back in, used ones pop back to their number.
+  let i = 0;
+  for (const [k, t] of G.tiles) {
+    const o = old.tiles.get(k);
+    if (!o) continue;
+    if (o.gone) t.born = tm + (i++) * 45;
+    else if (o.n !== t.n || o.key !== t.key || o.lock !== t.lock) t.pop = tm + 120;
+  }
+  if (old.phase !== G.phase) G.phT = tm;
   segs = [{ k: 'rocket', ax: PZ.start.x, ay: PZ.start.y, bx: PZ.start.x, by: PZ.start.y, t0: tm + 180, dur: 950 }];
   SND.rocket();
   later(180 + 950, () => {
