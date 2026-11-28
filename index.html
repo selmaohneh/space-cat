@@ -55,10 +55,10 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #stage{position:relative;flex:1;min-height:220px;touch-action:none}
 #cv{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;outline:none}
 #hud{display:flex;gap:8px;justify-content:center;margin-top:4px}
-.stat{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:16px;background:var(--glass);border:1px solid var(--line);transition:.3s}
-.stat b{font-size:20px;font-variant-numeric:tabular-nums;min-width:1ch;text-align:center}
+.stat{display:flex;align-items:center;gap:7px;padding:6px 12px;border-radius:16px;background:var(--glass);border:1px solid var(--line);transition:.3s}
+.stat b{font-size:17px;font-variant-numeric:tabular-nums;min-width:1ch;text-align:center}
 .stat span{font-size:11px;color:var(--mut);font-weight:800;text-transform:uppercase;letter-spacing:.07em}
-.stat svg{width:22px;height:22px}
+.stat svg{width:20px;height:20px;flex:none}
 #keyStat{opacity:.3}
 #keyStat.has{opacity:1;border-color:rgba(255,214,107,.55);box-shadow:0 0 22px rgba(255,214,107,.25)}
 #ctl{display:flex;gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap;min-height:38px;align-items:center}
@@ -144,7 +144,7 @@ body{touch-action:none}
   #lvBox{flex-wrap:wrap}
   .tag{margin-left:0}
   #stage{grid-area:stage;min-height:0}
-  #hud{grid-area:hud;justify-content:flex-start;margin-top:10px}
+  #hud{grid-area:hud;justify-content:flex-start;flex-wrap:wrap;margin-top:10px}
   #ctl{grid-area:ctl;justify-content:flex-start;margin-top:10px}
 }
 </style>
@@ -174,6 +174,14 @@ body{touch-action:none}
   <div id="stage"><canvas id="cv" tabindex="0"></canvas></div>
 
   <div id="hud">
+    <div class="stat" id="timeStat" title="Total time on the journey">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#9fd6ff" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M10 2.5h4M12 2.5V5"/></svg>
+      <b id="timeNum">0:00</b>
+    </div>
+    <div class="stat" id="jumpStat" title="Total jumps on the journey">
+      <svg viewBox="0 0 24 24" fill="#ffc28f"><ellipse cx="12" cy="16" rx="4.6" ry="3.8"/><circle cx="6" cy="10.5" r="2.1"/><circle cx="10" cy="7" r="2.1"/><circle cx="14" cy="7" r="2.1"/><circle cx="18" cy="10.5" r="2.1"/></svg>
+      <b id="jumpNum">0</b>
+    </div>
     <div class="stat" id="keyStat" title="Key">
       <svg viewBox="0 0 24 24"><circle cx="7" cy="12" r="4.2" fill="none" stroke="#ffd34d" stroke-width="2.6"/><path d="M11 12h10M17 12v3.5M20 12v2.5" stroke="#ffd34d" stroke-width="2.6" stroke-linecap="round"/></svg>
     </div>
@@ -466,7 +474,7 @@ function finalize(rng, tiles, start, goal, path, L, numbered, hiddenMade, firstP
 function newGame(pz) {
   const tiles = new Map();
   for (const t of pz.tiles) tiles.set(K(t.x, t.y), { ...t, gone: false, press: -1e9, pop: -1e9, rise: -1e9 });
-  return { pz, tiles, px: pz.start.x, py: pz.start.y, hasKey: false, swOn: false, phase: 0, phT: -1e9, moves: 0, status: 'play', why: '', face: pz.inDir, path: [] };
+  return { pz, tiles, px: pz.start.x, py: pz.start.y, hasKey: false, swOn: false, phase: 0, phT: -1e9, bornT: -1e9, moves: 0, status: 'play', why: '', face: pz.inDir, path: [] };
 }
 function remaining(g) { let n = 0; for (const t of g.tiles.values()) if (t.type === 'num' && !t.gone && t.n > 0) n++; return n; }
 function enterable(g, x, y) {
@@ -539,6 +547,11 @@ let journey = store.get('journey', { level: 1, falls: 0 });
 if (!journey.solved) { journey.solved = []; for (let i = 1; i < (journey.best || 1); i++) journey.solved[i] = 1; }
 journey.level = Math.max(1, Math.min(LEVEL_COUNT, journey.level || 1));
 const saveJourney = () => store.set('journey', journey);
+journey.time = journey.time || 0; journey.jumps = journey.jumps || 0;
+function fmtTime(ms) {
+  const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = String(t % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
 const solvedCount = () => journey.solved.filter(Boolean).length;
 const frontier = () => { let n = 1; while (n < LEVEL_COUNT && journey.solved[n]) n++; return n; };   // first unsolved
 const isOpen = n => n === 1 || journey.solved[n] || journey.solved[n - 1] || n <= frontier();
@@ -592,6 +605,7 @@ const SND = {
   slide() { this.noise(0.28, 0.07, 3200); this.tone(1200, 0.25, 'sine', 0.03, 1.4); },
   boing() { this.tone(160, 0.32, 'sine', 0.12, 3.2); this.tone(320, 0.22, 'triangle', 0.04, 2.5, 0.03); },
   toggle(ph) { const b = ph ? 440 : 330; this.tone(b, 0.1, 'square', 0.04); this.tone(b * 1.5, 0.25, 'triangle', 0.08, 0, 0.07); },
+  rocket() { this.noise(1.0, 0.07, 900); this.tone(110, 0.9, 'sawtooth', 0.025, 2.2); },
   lose() { this.tone(330, 0.7, 'triangle', 0.1, 0.45); this.tone(247, 0.8, 'sine', 0.07, 0.5, 0.15); }
 };
 
@@ -902,8 +916,20 @@ const motes = Array.from({ length: 46 }, () => ({ x: Math.random(), y: Math.rand
 /* =================== render loop =================== */
 let lastT = now();
 const ease = p => p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+let lastSave = 0, shownSec = -1;
+// The journey clock runs while you are on the page and no dialog is open, and stops once all 100 are solved.
+function tickClock(ms) {
+  if (document.hidden || document.querySelector('.modal.open') || solvedCount() >= LEVEL_COUNT) return;
+  journey.time += Math.min(ms, 1000);
+  const sec = Math.floor(journey.time / 1000);
+  if (sec !== shownSec) { shownSec = sec; $('#timeNum').textContent = fmtTime(journey.time); }
+  if (journey.time - lastSave > 5000) { lastSave = journey.time; saveJourney(); }
+}
+addEventListener('visibilitychange', () => { if (document.hidden) saveJourney(); });
+addEventListener('pagehide', saveJourney);
 function frame(tm) {
   requestAnimationFrame(frame);
+  tickClock(tm - lastT);
   const dt = Math.min(0.05, (tm - lastT) / 1000); lastT = tm;
   const due = timers.filter(t => tm >= t.at); timers = timers.filter(t => tm < t.at);
   for (const t of due) t.fn();
@@ -956,6 +982,8 @@ function drawBoard(g, L, ox, oy, tm, nb) {
       if (p < 1) { drawTile(ctx, t, cx, cy + (1 - p) * s * 0.14, s, { tm, alpha: p }); continue; }
     }
     let alpha = 1;
+    const bq = (tm - g.bornT - (t.x + t.y) * 25) / 260;          // rebuilding after a fall
+    if (bq < 1) { if (bq <= 0) continue; alpha = bq; cy -= (1 - bq) * (1 - bq) * s * 0.5; }
     if (t.hidden) {
       const p = Math.min(1, (tm - t.rise) / 420);
       if (p < 1) {
@@ -1045,7 +1073,7 @@ function endTransition() {
 /* =================== player =================== */
 function playerScreen(tm) {
   const s = lay.s;
-  let x = G.px, y = G.py, lift = 0, scale = 1, sq = 0;
+  let x = G.px, y = G.py, lift = 0, scale = 1, sq = 0, rocket = 0;
   let seg = null;
   for (const sg of segs) if (tm >= sg.t0 && tm < sg.t0 + sg.dur) seg = sg;
   if (!seg && segs.length && tm < segs[0].t0) seg = segs[0];
@@ -1062,6 +1090,10 @@ function playerScreen(tm) {
       const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
       x = seg.ax + (seg.bx - seg.ax) * e; y = seg.ay + (seg.by - seg.ay) * e;
       lift = Math.sin(p * Math.PI) * s * 1.1; sq = -Math.sin(p * Math.PI) * 0.18;
+    } else if (seg.k === 'rocket') {
+      const e = 1 - Math.pow(1 - p, 3);
+      const [, sy] = scr(x, y);
+      lift = -(1 - e) * (VH - sy + s * 1.5); rocket = 1 - Math.max(0, (p - 0.82) / 0.18);
     } else if (seg.k === 'fall') {
       const q = Math.min(1, p / 0.25), e = 1 - (1 - q) * (1 - q);
       x = seg.ax + (seg.bx - seg.ax) * e * 0.85; y = seg.ay + (seg.by - seg.ay) * e * 0.85;
@@ -1081,7 +1113,7 @@ function playerScreen(tm) {
   cy += bob(Math.round(x), Math.round(y), tm);
   const shp = (tm - shakeT) / 260;
   if (shp >= 0 && shp < 1) { const a = Math.sin(shp * Math.PI * 4) * (1 - shp) * s * 0.07; cx += DIRV[shakeD][0] * a; cy += DIRV[shakeD][1] * a * 0.8; }
-  return { cx, cy, lift, scale, sq };
+  return { cx, cy, lift, scale, sq, rocket };
 }
 function drawPlayer(P, tm) {
   const s = lay.s * (P.air ? P.scale : 1);
@@ -1091,16 +1123,34 @@ function drawPlayer(P, tm) {
   const falling = !P.air && G.why === 'fell';
   ctx.save(); if (falling) ctx.globalAlpha = Math.max(0, Math.min(1, P.scale * 1.3 - 0.1));
   const baseY = P.cy - s * 0.02;
-  if (!falling) {
+  if (!falling && !(P.rocket > 0)) {
     const sh = Math.max(0.3, 1 - P.lift / (s * 0.6));
     ctx.fillStyle = `rgba(20,10,40,${0.28 * sh})`;
     ctx.beginPath(); ctx.ellipse(P.cx, baseY + s * 0.06, s * 0.17 * sh, s * 0.06 * sh, 0, 0, 7); ctx.fill();
   }
   const cy = baseY - R * (1 + P.sq * 0.5) - P.lift;
+  if (P.rocket > 0) drawRocket(P.cx, cy + R * 1.25, R, tm, P.rocket);
   ctx.save(); ctx.translate(P.cx, cy); ctx.scale(1 - P.sq * 0.6, 1 + P.sq);
   drawSpaceCat(R, s, tm, falling, G.status === 'won' || P.air);
   ctx.restore();
   ctx.restore();
+}
+
+// little rocket strapped under the cat when it flies back after a fall; a = fade (1 = solid)
+function drawRocket(x, y, R, tm, a) {
+  const c = ctx;
+  c.save(); c.globalAlpha *= a; c.translate(x, y); c.scale(1.8, 1.8);
+  const fl = 0.75 + 0.25 * Math.sin(tm * 0.05);
+  const g = c.createLinearGradient(0, R * 0.3, 0, R * (0.9 + fl));
+  g.addColorStop(0, '#fff6c2'); g.addColorStop(0.4, '#ffb34d'); g.addColorStop(1, 'rgba(255,90,60,0)');
+  c.fillStyle = g; c.beginPath(); c.moveTo(-R * 0.22, R * 0.3); c.quadraticCurveTo(0, R * (1.1 + fl), R * 0.22, R * 0.3); c.fill();
+  c.fillStyle = '#ff6b5e';
+  for (const sx of [-1, 1]) { c.beginPath(); c.moveTo(sx * R * 0.2, -R * 0.1); c.lineTo(sx * R * 0.48, R * 0.38); c.lineTo(sx * R * 0.2, R * 0.3); c.closePath(); c.fill(); }
+  c.fillStyle = '#eef1ff'; c.strokeStyle = '#b9c0e6'; c.lineWidth = R * 0.05;
+  c.beginPath(); c.ellipse(0, 0, R * 0.26, R * 0.42, 0, 0, 7); c.fill(); c.stroke();
+  c.fillStyle = '#6bd6ff'; c.beginPath(); c.arc(0, -R * 0.08, R * 0.1, 0, 7); c.fill();
+  c.restore();
+  if (a > 0.5 && Math.random() < 0.6) burst(x + (Math.random() - 0.5) * R * 0.5, y + R * 1.6, 2, ['#ffd66b', '#ff8f6b', 'rgba(255,255,255,.7)'], { v: 30, g: 120, life: 0.4, s: R * 0.1 });
 }
 
 // astronaut cat in a glass bubble helmet, drawn around (0,0) within roughly radius R
@@ -1286,6 +1336,7 @@ function animateEvent(ev) {
   });
 }
 function afterMove() {
+  journey.jumps++;
   updateHUD();
   if (G.status === 'won') {
     journey.solved[LV.n] = 1; saveJourney(); updateHUD();
@@ -1294,14 +1345,15 @@ function afterMove() {
   }
   else if (G.status === 'lost') {
     journey.falls = (journey.falls || 0) + 1; saveJourney();
-    renderCtl();
+    later(1150, respawn);
   }
 }
 
 /* =================== HUD & controls =================== */
 function updateHUD() {
   $('#keyStat').classList.toggle('has', G.hasKey);
-  $('#hud').style.display = PZ.tiles.some(t => t.key) ? '' : 'none';
+  $('#keyStat').style.display = PZ.tiles.some(t => t.key) ? '' : 'none';
+  $('#jumpNum').textContent = journey.jumps || 0;
   $('#lvNum').textContent = LV.n;
   $('#bestNum').textContent = solvedCount();
   const tags = [];
@@ -1312,8 +1364,7 @@ function updateHUD() {
 function btn(label, fn, cls = '') { const b = document.createElement('button'); b.className = 'btn ' + cls; b.innerHTML = label; b.onclick = () => { SND.init(); fn(); }; return b; }
 function renderCtl() {
   const el = $('#ctl'); el.innerHTML = '';
-  const dead = G && G.status === 'lost';
-  el.append(btn(dead ? '↻ Retry <kbd>Enter</kbd>' : '↻ Restart level', retry, 'small' + (dead ? ' primary' : '')));
+  el.append(btn('↻ Restart level', retry, 'small'));
 }
 
 /* =================== levels =================== */
@@ -1326,13 +1377,29 @@ function loadLevel(n) {
   updateHUD(); renderCtl();
 }
 function retry() { if (trans) return; loadLevel(LV.n); }
+/* After a fall the level rebuilds itself and the cat comes flying back up on a little rocket. */
+function respawn() {
+  if (trans || !G || G.status !== 'lost') return;
+  loadLevel(LV.n);
+  const tm = now();
+  G.bornT = tm;
+  segs = [{ k: 'rocket', ax: PZ.start.x, ay: PZ.start.y, bx: PZ.start.x, by: PZ.start.y, t0: tm + 180, dur: 950 }];
+  SND.rocket();
+  later(180 + 950, () => {
+    landT = now();
+    const [cx, cy] = scr(PZ.start.x, PZ.start.y);
+    burst(cx, cy + lay.s * 0.1, 12, ['rgba(255,255,255,.8)', '#ffe58f'], { v: 80, g: 80, life: 0.5, s: lay.s * 0.03 });
+    SND.hop(0);
+  });
+}
 
 /* =================== level map =================== */
 function showMap(finale) {
   const n = solvedCount();
   $('#mapTitle').textContent = finale ? 'Journey complete! 🎉' : 'The journey';
-  $('#mapLead').textContent = finale ? 'All 100 levels crossed. Revisit any level below.'
-    : `${n} of ${LEVEL_COUNT} levels solved · tap any open level to leap there`;
+  const stats = `⏱ ${fmtTime(journey.time)} · ${journey.jumps} jumps`;
+  $('#mapLead').textContent = finale ? `All 100 levels crossed in ${stats}! Revisit any level below.`
+    : `${n} of ${LEVEL_COUNT} levels solved · ${stats} · tap any open level to leap there`;
   $('#progBar').style.width = (n / LEVEL_COUNT * 100) + '%';
   const m = $('#map'); m.innerHTML = '';
   for (let i = 1; i <= LEVEL_COUNT; i++) {
@@ -1439,7 +1506,6 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape') return closeModals();
   if (document.querySelector('.modal.open')) return;
   if (e.code in KEYS) { e.preventDefault(); tryMove(KEYS[e.code]); return; }
-  if (e.key === 'Enter' && G && G.status === 'lost') { e.preventDefault(); SND.init(); retry(); return; }
   if (e.code === 'KeyR') retry();
   if (e.code === 'KeyM' || e.code === 'KeyL') showMap(false);
 });
