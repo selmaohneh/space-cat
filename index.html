@@ -397,7 +397,7 @@ function tryGen(rng, L) {
       let w;
       if (!t) { if (done && !forced) return; w = numbered < L.tiles ? 1 : 0.8; }
       else if (t.type === 'num') { if (t.n >= max || t.arrow != null) return; w = t.n === 1 ? 1.25 : 0.75; }
-      else if (t.type === 'goal' || t.type === 'start' || t.type === 'switch') return;
+      else if (t.type === 'goal' || t.type === 'start' || t.type === 'switch' || t.type === 'lock') return;   // these crumble after one visit
       else if (t.type === 'toggle') w = 0.8;
       else w = 0.4;
       if (k === prevK) w *= 0.3;
@@ -519,7 +519,8 @@ function newGame(pz) {
   for (const t of pz.tiles) tiles.set(K(t.x, t.y), { ...t, gone: false, press: -1e9, pop: -1e9, rise: -1e9 });
   return { pz, tiles, px: pz.start.x, py: pz.start.y, hasKey: false, swOn: false, phase: 0, phT: -1e9, moves: 0, status: 'play', why: '', face: pz.inDir, path: [] };
 }
-function remaining(g) { let n = 0; for (const t of g.tiles.values()) if (t.type === 'num' && !t.gone && t.n > 0) n++; return n; }
+// What still stands between you and the flag: every unspent number and every lock not yet opened.
+function remaining(g) { let n = 0; for (const t of g.tiles.values()) if (!t.gone && ((t.type === 'num' && t.n > 0) || (t.type === 'lock' && t.lock))) n++; return n; }
 function enterable(g, x, y) {
   const t = g.tiles.get(K(x, y));
   if (!t || t.gone) return 'void';
@@ -532,8 +533,8 @@ function enterable(g, x, y) {
 }
 // An arrow platform only lets you leave the way it points.
 function canLeave(g, d) { const t = g.tiles.get(K(g.px, g.py)); return !(t && t.arrow >= 0 && d !== t.arrow); }
-// Platforms that fall away as you step off: spent numbers, the start pad and a pulled lever.
-const crumbles = t => (t.type === 'num' && t.n <= 0) || t.type === 'start' || t.type === 'switch';
+// Platforms that fall away as you step off: spent numbers, the start pad, a pulled lever and an opened lock.
+const crumbles = t => (t.type === 'num' && t.n <= 0) || t.type === 'start' || t.type === 'switch' || (t.type === 'lock' && !t.lock);
 /* One player input. Ice keeps you sliding the same way, a spring throws you two cells on;
    both carry on into the void if there is nothing to land on. ev.chain lists every leg. */
 function step(g, d) {
@@ -1547,7 +1548,7 @@ function animateEvent(ev) {
   }
   if (ev.warp) segs.push({ k: 'warp', ax: ev.tile.x, ay: ev.tile.y, bx: ev.warp.x, by: ev.warp.y, t0: tm + T, dur: 380 });
   if (ev.crumble) crumbleFx(ev.crumble, tm);
-  const t = ev.tile, rem = remaining(G), tot = PZ.tiles.filter(q => q.type === 'num').length;
+  const t = ev.tile, rem = remaining(G), tot = PZ.tiles.filter(q => q.type === 'num' || q.type === 'lock').length;
   if (ev.sw) { ev.tile.flip = tm + T; let i = 0; for (const h of G.tiles.values()) if (h.hidden) h.rise = tm + T + 260 + (i++) * 110; }
   if (ev.toggle) G.phT = tm + T;
   later(T, () => {
@@ -1765,7 +1766,7 @@ const INTROS = {
       [{ type: 'goal' }, 'Flag', 'opens when all numbers are gone']], btn: 'Start the journey' },
   3: { items: [[{ type: 'solid' }, 'Stone', 'never crumbles, land as often as you like']] },
   4: { items: [[{ type: 'key', key: 1 }, 'Key', 'land on it to pick it up'],
-    [{ type: 'lock', lock: 1 }, 'Lock', 'needs the key to enter']] },
+    [{ type: 'lock', lock: 1 }, 'Lock', 'open it with the key before the flag; it crumbles as you leave']] },
   9: { items: [[{ type: 'switch' }, 'Lever', 'raises the dashed platforms'],
     [{ type: 'num', n: 1 }, 'Dashed', 'not there until the lever is pulled', { ghost: true }]] },
   15: { items: [[{ type: 'warp', c: 0 }, 'Warp', 'teleports to its twin colour']] },
