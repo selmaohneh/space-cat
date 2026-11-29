@@ -308,7 +308,8 @@ function levelParams(n) {
   }
   const solids = n < 3 ? 0 : (r() < 0.4 ? 2 : 1);
   const { inDir, outDir } = levelDirs(n);
-  return { n, tiles, max, W, H, feats, solids, inDir, outDir, breather, intro: INTRO[n] || null };
+  // level 3 introduces the stone, so it must actually have one
+  return { n, tiles, max, W, H, feats, solids, needSolid: n === 3, inDir, outDir, breather, intro: INTRO[n] || null };
 }
 // Direction you travel when entering level n (inDir) and when leaving it (outDir).
 // The exit of level n is the entry of level n+1, and you never exit back the way you came.
@@ -484,6 +485,7 @@ function finalize(rng, tiles, start, goal, path, L, numbered, hiddenMade, firstP
   if (L.feats.includes('switch') && hiddenMade < 2) return null;
   if (L.feats.includes('arrow') && !nums.some(t => t.arrow >= 0)) return null;
   if (L.feats.includes('ice') && ![...tiles.values()].some(t => t.type === 'ice')) return null;
+  if (L.needSolid && ![...tiles.values()].some(t => t.type === 'solid')) return null;
   if (L.feats.includes('phase')) {
     // Colour platforms the walker only ever stood on in one phase. Insist on at least one
     // red platform used after the first press, so the toggle has to be pressed back.
