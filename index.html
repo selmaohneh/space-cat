@@ -66,8 +66,6 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .stat b{font-size:17px;font-variant-numeric:tabular-nums;min-width:1ch;text-align:center}
 .stat span{font-size:11px;color:var(--mut);font-weight:800;text-transform:uppercase;letter-spacing:.07em}
 .stat svg{width:20px;height:20px;flex:none}
-#keyStat{opacity:.3}
-#keyStat.has{opacity:1;border-color:rgba(255,214,107,.55);box-shadow:0 0 22px rgba(255,214,107,.25)}
 kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px}
 
 .modal{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(8,5,20,.55);
@@ -109,12 +107,7 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 #lvBox .lab{font-size:12px;color:var(--mut);font-weight:800;text-transform:uppercase;letter-spacing:.08em}
 #lvNum{font-size:26px;font-weight:900;font-variant-numeric:tabular-nums}
 #sub .best{color:var(--mut)}
-.tag{font-size:11px;font-weight:800;padding:3px 8px;border-radius:999px;text-transform:uppercase;letter-spacing:.06em;margin-left:6px}
-.tag.new{background:rgba(94,242,201,.15);color:var(--mint);border:1px solid rgba(94,242,201,.35)}
-.tag.calm{background:rgba(108,196,255,.12);color:#9fd6ff;border:1px solid rgba(108,196,255,.3)}
 #introBtns{flex-direction:column;align-items:center}
-.tag.rainbow{color:#fff;border:1px solid rgba(255,255,255,.35);
-  background:linear-gradient(90deg,#ff5f7e,#ffb35c,#ffe66b,#5ef2a0,#5ec8ff,#9b7bff,#ff6fd8);background-size:200% 100%;animation:rbw 4s linear infinite;text-shadow:0 1px 2px rgba(0,0,0,.45)}
 .btn.rainbow{color:#fff;border-color:transparent;text-shadow:0 1px 2px rgba(0,0,0,.45);
   background:linear-gradient(90deg,#ff5f7e,#ffb35c,#e8c94a,#3fd98c,#45b4ff,#8f6bff,#ff5fc8,#ff5f7e);background-size:200% 100%;animation:rbw 4s linear infinite;box-shadow:0 6px 24px rgba(160,120,255,.35)}
 @keyframes rbw{to{background-position:-200% 0}}
@@ -171,7 +164,6 @@ body{touch-action:none}
   #sub{grid-area:sub;display:flex;flex-direction:column;align-items:flex-start;margin:10px 0 0}
   #mapBtn{order:2}
   #lvBox{flex-wrap:wrap}
-  .tag{margin-left:0}
   #stage{grid-area:stage;min-height:0}
   #hud{justify-content:flex-start;flex-wrap:wrap}
 }
@@ -194,7 +186,7 @@ body{touch-action:none}
     </div>
   </header>
   <div id="sub">
-    <div id="lvBox" title="All levels"><span class="lab">Level</span><span id="lvNum">1</span><span id="lvTags"></span></div>
+    <div id="lvBox" title="All levels"><span class="lab">Level</span><span id="lvNum">1</span></div>
     <div id="hud">
       <div class="stat" id="timeStat" title="Total time on the journey">
         <svg viewBox="0 0 24 24" fill="none" stroke="#9fd6ff" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M10 2.5h4M12 2.5V5"/></svg>
@@ -203,9 +195,6 @@ body{touch-action:none}
       <div class="stat" id="jumpStat" title="Total jumps on the journey">
         <svg viewBox="0 0 24 24" fill="#ffc28f"><ellipse cx="12" cy="16" rx="4.6" ry="3.8"/><circle cx="6" cy="10.5" r="2.1"/><circle cx="10" cy="7" r="2.1"/><circle cx="14" cy="7" r="2.1"/><circle cx="18" cy="10.5" r="2.1"/></svg>
         <b id="jumpNum">0</b>
-      </div>
-      <div class="stat" id="keyStat" title="Key">
-        <svg viewBox="0 0 24 24"><circle cx="7" cy="12" r="4.2" fill="none" stroke="#ffd34d" stroke-width="2.6"/><path d="M11 12h10M17 12v3.5M20 12v2.5" stroke="#ffd34d" stroke-width="2.6" stroke-linecap="round"/></svg>
       </div>
     </div>
     <button class="btn small" id="mapBtn" title="All levels">▦ <b id="bestNum">0</b><span class="best">/200</span></button>
@@ -1619,15 +1608,9 @@ function afterMove() {
 
 /* =================== HUD & controls =================== */
 function updateHUD() {
-  $('#keyStat').classList.toggle('has', G.hasKey);
-  $('#keyStat').style.display = PZ.tiles.some(t => t.key) ? '' : 'none';
   $('#jumpNum').textContent = journey.jumps || 0;
   $('#lvNum').textContent = LV.n;
   $('#bestNum').textContent = solvedCount();
-  const tags = [];
-  if (LV.breather) tags.push('<span class="tag calm">breather</span>');
-  if (LV.endless) tags.push('<span class="tag rainbow">rainbow</span>');
-  $('#lvTags').innerHTML = tags.join('');
 }
 function btn(label, fn, cls = '') { const b = document.createElement('button'); b.className = 'btn ' + cls; b.innerHTML = label; b.onclick = () => { SND.init(); fn(); }; return b; }
 
