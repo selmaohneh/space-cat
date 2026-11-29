@@ -110,7 +110,8 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 .tag{font-size:11px;font-weight:800;padding:3px 8px;border-radius:999px;text-transform:uppercase;letter-spacing:.06em;margin-left:6px}
 .tag.new{background:rgba(94,242,201,.15);color:var(--mint);border:1px solid rgba(94,242,201,.35)}
 .tag.calm{background:rgba(108,196,255,.12);color:#9fd6ff;border:1px solid rgba(108,196,255,.3)}
-#helpBtns{flex-direction:column;align-items:center}
+#introBtns{flex-direction:column;align-items:center}
+#introRules:empty{display:none}
 #lvBox{cursor:pointer}
 #mapBtn b{font-variant-numeric:tabular-nums}
 .prog{height:8px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden;margin:0 0 14px}
@@ -163,7 +164,6 @@ body{touch-action:none}
       Space Cat
     </div>
     <div class="hbtns">
-      <button class="btn icon" id="helpBtn" title="How to play" aria-label="How to play">?</button>
       <button class="btn icon" id="soundBtn" title="Sound" aria-label="Toggle sound"></button>
     </div>
   </header>
@@ -201,19 +201,14 @@ body{touch-action:none}
   </div>
 </div>
 
-<div class="modal" id="helpM">
+<div class="modal" id="introM">
   <div class="card">
     <button class="btn icon x" data-close>✕</button>
-    <h2>How to play</h2>
-    <p class="lead">A journey of 100 levels across floating platforms.</p>
-    <ol class="rules">
-      <li>Hop to a <b>neighbouring</b> platform: no diagonals.</li>
-      <li>Each landing lowers its number by one. At <b>0</b> it crumbles as you leave.</li>
-      <li>Crumble every number, then reach the <b>flag</b> on the edge to leap into the next level.</li>
-      <li>A step into the <b>void</b> is a fall: the level resets and a rocket flies you back to the start.</li>
-    </ol>
+    <h2 id="introTitle"></h2>
+    <p class="lead" id="introLead"></p>
+    <ol class="rules" id="introRules"></ol>
     <div class="legend" id="legend"></div>
-    <div class="row" id="helpBtns"></div>
+    <div class="row" id="introBtns"></div>
   </div>
 </div>
 
@@ -1059,6 +1054,7 @@ function endTransition() {
   const [cx, cy] = scr(G.px, G.py);
   burst(cx, cy + lay.s * 0.1, 14, ['rgba(255,255,255,.8)', '#ffe58f'], { v: 90, g: 80, life: 0.6, s: lay.s * 0.03 });
   SND.hop(0);
+  maybeIntro(LV.n);
 }
 
 /* =================== player =================== */
@@ -1414,38 +1410,52 @@ function finaleFx() {
   SND.win();
 }
 
-/* =================== help =================== */
-function buildLegend() {
-  const items = [
-    [{ type: 'num', n: 2 }, 'Platform', 'crumbles after N landings'],
-    [{ type: 'start' }, 'Start', 'crumbles as you leave'],
-    [{ type: 'goal' }, 'Flag', 'opens when all numbers are gone'],
-    [{ type: 'solid' }, 'Stone', 'never crumbles'],
-    [{ type: 'warp', c: 0 }, 'Warp', 'teleports to its twin colour'],
-    [{ type: 'switch' }, 'Lever', 'raises the dashed platforms'],
-    [{ type: 'key', key: 1 }, 'Key', 'land on it to pick it up'],
-    [{ type: 'lock', lock: 1 }, 'Lock', 'needs the key to enter'],
-    [{ type: 'ice' }, 'Ice', 'you slide on until you land'],
-    [{ type: 'spring' }, 'Spring', 'bounces you 2 cells on'],
-    [{ type: 'num', n: 1, arrow: 1 }, 'Arrow', 'leave only the way it points'],
-    [{ type: 'toggle' }, 'Toggle', 'swaps red and blue platforms'],
-    [{ type: 'num', n: 1, ph: 0 }, 'Red / blue', 'solid only while lit'],
-  ];
+/* =================== intros ===================
+   No manual: level 1 gets a brief intro, and each level that brings in something new explains just that. */
+const INTROS = {
+  1: { title: 'Space Cat', lead: 'Hop the cat across 100 levels of floating platforms.',
+    rules: ['Hop to a <b>neighbouring</b> platform: no diagonals.',
+      'Each landing lowers its number by one. At <b>0</b> it crumbles as you leave.',
+      'Crumble every number, then reach the <b>flag</b> to leap to the next level.',
+      'Step into the <b>void</b> and a rocket flies you back to the start.'],
+    items: [[{ type: 'num', n: 2 }, 'Platform', 'crumbles after N landings'],
+      [{ type: 'goal' }, 'Flag', 'opens when all numbers are gone']], btn: 'Start the journey' },
+  3: { items: [[{ type: 'solid' }, 'Stone', 'never crumbles, land as often as you like']] },
+  4: { items: [[{ type: 'key', key: 1 }, 'Key', 'land on it to pick it up'],
+    [{ type: 'lock', lock: 1 }, 'Lock', 'needs the key to enter']] },
+  9: { items: [[{ type: 'switch' }, 'Lever', 'raises the dashed platforms'],
+    [{ type: 'num', n: 1 }, 'Dashed', 'not there until the lever is pulled', { ghost: true }]] },
+  15: { items: [[{ type: 'warp', c: 0 }, 'Warp', 'teleports to its twin colour']] },
+  22: { items: [[{ type: 'ice' }, 'Ice', 'you slide on until you land']] },
+  30: { items: [[{ type: 'spring' }, 'Spring', 'bounces you 2 cells on']] },
+  38: { items: [[{ type: 'num', n: 1, arrow: 1 }, 'Arrow', 'leave only the way it points']] },
+  46: { items: [[{ type: 'num', n: 1, ph: 0 }, 'Red / blue', 'solid only while lit'],
+    [{ type: 'toggle' }, 'Toggle', 'swaps red and blue platforms']] },
+};
+function buildLegend(items) {
   const el = $('#legend'); el.innerHTML = '';
-  for (const [t, a, b] of items) {
+  for (const [t, a, b, opt] of items) {
     const d = document.createElement('div'); d.className = 'lg';
     const c = document.createElement('canvas'); c.width = c.height = 104;
     const x = c.getContext('2d'); x.scale(2, 2);
-    drawTile(x, { x: 0, y: 0, pop: -1e9, ...t }, 26, 24, 36, { tm: 1000 });
+    drawTile(x, { x: 0, y: 0, pop: -1e9, ...t }, 26, 24, 36, { tm: 1000, ...opt });
     d.append(c); d.insertAdjacentHTML('beforeend', `<div>${a}<small>${b}</small></div>`);
     el.append(d);
   }
 }
-function showHelp(first) {
-  buildLegend();
-  const hb = $('#helpBtns'); hb.innerHTML = '';
-  hb.append(btn(first ? 'Start the journey' : 'Got it', closeModals, 'primary'));
-  openModal('#helpM');
+// Show the intro for level n the first time the player arrives there.
+function maybeIntro(n) {
+  const it = INTROS[n], seen = store.get('intros', {});
+  if (!it || seen[n]) return;
+  seen[n] = true; store.set('intros', seen);
+  $('#introTitle').textContent = it.title || 'New on this level';
+  $('#introLead').textContent = it.lead || '';
+  $('#introLead').style.display = it.lead ? '' : 'none';
+  $('#introRules').innerHTML = (it.rules || []).map(r => `<li>${r}</li>`).join('');
+  buildLegend(it.items);
+  const hb = $('#introBtns'); hb.innerHTML = '';
+  hb.append(btn(it.btn || 'Got it', closeModals, 'primary'));
+  openModal('#introM');
 }
 function openModal(sel) { document.querySelectorAll('.modal').forEach(m => m.classList.remove('open')); $(sel).classList.add('open'); }
 function closeModals() { document.querySelectorAll('.modal').forEach(m => m.classList.remove('open')); cv.focus(); }
@@ -1483,7 +1493,6 @@ cv.addEventListener('pointermove', e => {
 });
 cv.addEventListener('pointerleave', () => hover = null);
 
-$('#helpBtn').onclick = () => showHelp(false);
 $('#mapBtn').onclick = () => showMap(false);
 $('#lvBox').onclick = () => showMap(false);
 const soundIcon = () => $('#soundBtn').textContent = SND.on ? '♪' : '×';
@@ -1495,7 +1504,7 @@ soundIcon();
 resize();
 loadLevel(journey.level);
 requestAnimationFrame(frame);
-if (!store.get('seen2', false)) { store.set('seen2', true); setTimeout(() => showHelp(true), 300); }
+setTimeout(() => maybeIntro(LV.n), 300);
 </script>
 </body>
 </html>
