@@ -29,7 +29,8 @@ body{
     linear-gradient(180deg,#1e1842 0%,#130f27 100%);
   user-select:none;-webkit-user-select:none;
 }
-#app{max-width:640px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;
+#sky{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+#app{position:relative;z-index:1;max-width:640px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;
   padding:max(12px,env(safe-area-inset-top)) 14px calc(28px + env(safe-area-inset-bottom))}
 /* nothing lives at the bottom edge: Android toasts and the gesture bar sit there, so keep a gap below the board */
 header{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -153,6 +154,7 @@ body{touch-action:none}
 </style>
 </head>
 <body>
+<canvas id="sky" aria-hidden="true"></canvas>
 <div id="app">
   <header>
     <div class="brand">
@@ -896,8 +898,171 @@ const scrL = (L, x, y) => [L.ox + x * L.s, L.oy + y * L.rowH];
 const scr = (x, y) => scrL(lay, x, y);
 const bob = (x, y, tm, s = lay.s) => Math.sin(tm * 0.0013 + x * 0.9 + y * 1.3) * s * 0.018;
 
-/* =================== motes (background) =================== */
+/* =================== sky (background) ===================
+   The sky follows the journey: bright and friendly at level 1, darkening level by level into a cold,
+   uncanny void by level 200. Stars go out, the planet slides into eclipse, a starless hole opens up,
+   and the warm motes that rose early on turn into slowly falling ash. */
+const sky = $('#sky'), sctx = sky.getContext('2d');
+let SW = 0, SH = 0, SDPR = 1, skyD = -1, skyTarget = 0, skyCache = null, skyCacheD = -9;
+const srand = (() => { let a = 0x5eed; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
+const stars = Array.from({ length: 170 }, () => ({ x: srand(), y: srand(), r: srand() ** 2 * 1.5 + 0.35, die: srand(), ph: srand() * 7, sp: 0.6 + srand() * 1.6, red: srand() < 0.12, z: 0.3 + srand() * 0.7 }));
 const motes = Array.from({ length: 46 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.6 + 0.4, v: Math.random() * 0.012 + 0.004, ph: Math.random() * 7 }));
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+// keyframes along the journey: 0 = level 1, 1 = level 200
+const SKY_KEYS = [
+  { d: 0.00, top: '#7a6be0', mid: '#5446ad', bot: '#33296f', glow: '#ffb08c', ga: 0.6, n1: '#ff9ad5', n2: '#86eaff', na: 0.34, star: '#fff2df', mote: '#ffecdc' },
+  { d: 0.30, top: '#45388a', mid: '#2a2259', bot: '#171233', glow: '#ff8a6c', ga: 0.34, n1: '#b07ae0', n2: '#4fb6c9', na: 0.24, star: '#f3ecff', mote: '#f0e2ea' },
+  { d: 0.65, top: '#1d1736', mid: '#100c20', bot: '#090611', glow: '#8a3a6a', ga: 0.16, n1: '#4e2a55', n2: '#1d4448', na: 0.15, star: '#c9d2e6', mote: '#a9a6b4' },
+  { d: 1.00, top: '#0b0b12', mid: '#050508', bot: '#020203', glow: '#5c0d14', ga: 0.2, n1: '#3a0b16', n2: '#0b2626', na: 0.11, star: '#9aa6bb', mote: '#77737a' },
+];
+function skyAt(d) {
+  let i = 0; while (i < SKY_KEYS.length - 2 && d > SKY_KEYS[i + 1].d) i++;
+  const A = SKY_KEYS[i], B = SKY_KEYS[i + 1], t = Math.max(0, Math.min(1, (d - A.d) / (B.d - A.d)));
+  const o = {};
+  for (const k in A) {
+    if (k === 'd') continue;
+    if (typeof A[k] === 'number') o[k] = A[k] + (B[k] - A[k]) * t;
+    else { const a = hex(A[k]), b = hex(B[k]); o[k] = a.map((v, j) => Math.round(v + (b[j] - v) * t)); }
+  }
+  return o;
+}
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function setSkyLevel(n) { skyTarget = Math.pow((n - 1) / (LEVEL_COUNT - 1), 1.15); if (skyD < 0) skyD = skyTarget; }
+function resizeSky() {
+  SDPR = Math.min(window.devicePixelRatio || 1, 1.5);
+  SW = innerWidth; SH = innerHeight;
+  sky.width = Math.round(SW * SDPR); sky.height = Math.round(SH * SDPR);
+  skyCacheD = -9;
+}
+// The slow-changing layers (gradient, nebulae, horizon glow, vignette) are cached and only redrawn when the mood moves.
+function buildSkyCache(d, P) {
+  const c = skyCache || (skyCache = document.createElement('canvas'));
+  const w = Math.max(1, Math.round(SW / 2)), h = Math.max(1, Math.round(SH / 2));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext('2d');
+  const lg = g.createLinearGradient(0, 0, 0, h);
+  lg.addColorStop(0, rgba(P.top, 1)); lg.addColorStop(0.55, rgba(P.mid, 1)); lg.addColorStop(1, rgba(P.bot, 1));
+  g.fillStyle = lg; g.fillRect(0, 0, w, h);
+  const blob = (x, y, r, col, a) => {
+    const rg = g.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, rgba(col, a)); rg.addColorStop(1, rgba(col, 0));
+    g.fillStyle = rg; g.fillRect(0, 0, w, h);
+  };
+  const R = Math.max(w, h);
+  blob(w * 0.18, h * 0.28, R * 0.55, P.n1, P.na);
+  blob(w * 0.86, h * 0.52, R * 0.5, P.n2, P.na);
+  blob(w * 0.55, h * 0.08, R * 0.4, P.n1, P.na * 0.6);
+  // horizon glow: a warm sunrise early, a dull bruise-red smear at the end
+  const hg = g.createRadialGradient(w / 2, h * 1.12, 0, w / 2, h * 1.12, Math.max(w, h * 0.8) * 0.95);
+  hg.addColorStop(0, rgba(P.glow, P.ga)); hg.addColorStop(1, rgba(P.glow, 0));
+  g.fillStyle = hg; g.fillRect(0, 0, w, h);
+  // the edges close in
+  const va = 0.06 + 0.8 * d * d;
+  const vg = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * (0.45 - 0.2 * d), w / 2, h / 2, Math.hypot(w, h) * 0.6);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, `rgba(0,0,0,${va})`);
+  g.fillStyle = vg; g.fillRect(0, 0, w, h);
+  skyCacheD = d;
+}
+let lastBodyD = -9;
+function drawSky(tm, dt, camX, camY) {
+  if (skyD < 0) return;
+  skyD += (skyTarget - skyD) * Math.min(1, dt * 1.6);
+  if (Math.abs(skyTarget - skyD) < 0.0005) skyD = skyTarget;
+  const d = skyD, P = skyAt(d), c = sctx;
+  if (Math.abs(d - skyCacheD) > 0.002 || !skyCache) buildSkyCache(d, P);
+  if (Math.abs(d - lastBodyD) > 0.01) {
+    lastBodyD = d;
+    document.body.style.background = rgba(P.bot, 1);
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', `rgb(${P.top.join(',')})`);
+  }
+  c.setTransform(SDPR, 0, 0, SDPR, 0, 0);
+  c.imageSmoothingEnabled = true;
+  c.drawImage(skyCache, 0, 0, SW, SH);
+  const M = Math.min(SW, SH);
+
+  // stars: plenty and warm at first; they go out one by one and the survivors turn cold and restless
+  for (const st of stars) {
+    const live = sm(0.82 * d - 0.04, 0.82 * d + 0.04, st.die);
+    if (live <= 0.01) continue;
+    const x = (((st.x - camX * st.z * 0.5) % 1) + 1) % 1 * SW, y = (((st.y - camY * st.z * 0.5) % 1) + 1) % 1 * SH;
+    const calm = 0.55 + 0.45 * Math.sin(tm * 0.0012 * st.sp + st.ph);
+    const n = Math.sin(tm * 0.0057 * st.sp + st.ph * 3) * Math.sin(tm * 0.0021 + st.ph * 5);   // irregular flicker
+    const restless = n > 0.75 - 0.2 * d ? 0.15 : 1;
+    const tw = calm * (1 - d) + (0.55 + 0.25 * calm) * restless * d;
+    const col = st.red && d > 0.6 ? P.star.map((v, j) => Math.round(v + ([170, 60, 60][j] - v) * sm(0.6, 1, d))) : P.star;
+    c.fillStyle = rgba(col, Math.min(1, tw * live * (0.5 + 0.5 * st.z)));
+    const r = st.r * (1 + 0.35 * (1 - d));
+    c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+    if (st.r > 1.3 && d < 0.5) {   // friendly sparkle on the biggest stars
+      c.fillStyle = rgba(col, 0.25 * tw * live * (1 - d * 2));
+      c.fillRect(x - r * 4, y - 0.4, r * 8, 0.8); c.fillRect(x - 0.4, y - r * 4, 0.8, r * 8);
+    }
+  }
+
+  // a planet: pastel and ringed in daylight, sliding into eclipse until only a thin dim rim is left
+  {
+    const px = SW * 0.82 - camX * SW * 0.08, py = SH * 0.17 - camY * SH * 0.08, pr = M * 0.085;
+    const base = [255 - 140 * d, 190 - 140 * d, 160 - 120 * d].map(Math.round);
+    const lit = 1 - sm(0.05, 0.95, d) * 0.93;
+    c.save();
+    const ringA = 0.55 * (1 - sm(0.2, 0.8, d)) + 0.08;
+    const ring = () => { c.strokeStyle = `rgba(${[255 - 120 * d, 220 - 150 * d, 200 - 140 * d].map(Math.round).join(',')},${ringA})`; c.lineWidth = pr * 0.12; c.beginPath(); c.ellipse(px, py, pr * 1.7, pr * 0.42, -0.35, 0, 7); c.stroke(); };
+    // back half of the ring
+    c.save(); c.beginPath(); c.rect(px - pr * 3, py - pr * 3, pr * 6, pr * 3); c.clip(); ring(); c.restore();
+    const pg = c.createRadialGradient(px - pr * 0.35, py - pr * 0.35, pr * 0.1, px, py, pr);
+    pg.addColorStop(0, rgba(base.map(v => Math.min(255, v + 50)), 1)); pg.addColorStop(1, rgba(base, 1));
+    c.fillStyle = pg; c.beginPath(); c.arc(px, py, pr, 0, 7); c.fill();
+    // the eclipse shadow sweeps across from the left
+    c.save(); c.beginPath(); c.arc(px, py, pr + 0.5, 0, 7); c.clip();
+    c.fillStyle = rgba(P.bot.map(v => Math.round(v * 0.7)), 0.97);
+    c.beginPath(); c.arc(px - pr * 2 * lit, py, pr * 1.02, 0, 7); c.fill();
+    c.restore();
+    if (d > 0.7) {   // a faint sick-red rim light at the very end
+      c.strokeStyle = `rgba(150,40,40,${0.35 * sm(0.7, 1, d)})`; c.lineWidth = 1.2;
+      c.beginPath(); c.arc(px, py, pr, -0.9, 0.9); c.stroke();
+    }
+    c.save(); c.beginPath(); c.rect(px - pr * 3, py, pr * 3 * 2, pr * 3); c.clip(); ring(); c.restore();
+    c.restore();
+  }
+
+  // a starless hole opens in the lower left and slowly breathes
+  const hv = sm(0.35, 1, d);
+  if (hv > 0) {
+    const hx = SW * 0.2 - camX * SW * 0.04, hy = SH * 0.72 - camY * SH * 0.04;
+    const breath = 1 + 0.035 * Math.sin(tm * 0.00045) + 0.02 * Math.sin(tm * 0.0011 + 1);
+    const hr = M * (0.04 + 0.16 * hv) * breath;
+    const hg = c.createRadialGradient(hx, hy, hr * 0.6, hx, hy, hr * 2.6);
+    hg.addColorStop(0, `rgba(0,0,0,${0.95 * hv})`); hg.addColorStop(0.35, `rgba(0,0,0,${0.55 * hv})`); hg.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = hg; c.beginPath(); c.arc(hx, hy, hr * 2.6, 0, 7); c.fill();
+    c.fillStyle = `rgba(0,0,0,${hv})`; c.beginPath(); c.arc(hx, hy, hr, 0, 7); c.fill();
+    // thin accretion ring, barely there, turning blood-red
+    const ra = 0.28 * sm(0.5, 1, d) * (0.75 + 0.25 * Math.sin(tm * 0.0007));
+    if (ra > 0.01) {
+      c.strokeStyle = `rgba(${Math.round(120 + 60 * d)},${Math.round(60 - 40 * d)},${Math.round(70 - 50 * d)},${ra})`;
+      c.lineWidth = Math.max(1, hr * 0.05);
+      c.beginPath(); c.ellipse(hx, hy, hr * 1.55, hr * 0.32, 0.4 + tm * 0.00002, 0, 7); c.stroke();
+    }
+  }
+
+  // motes: warm sparks drifting up early on, grey ash drifting down at the end
+  const dir = 1 - 2 * sm(0.3, 0.85, d), slow = 1 - 0.55 * d;
+  for (const m of motes) {
+    m.y -= m.v * dt * dir * slow;
+    if (m.y < -0.02) { m.y = 1.02; m.x = Math.random(); }
+    if (m.y > 1.02) { m.y = -0.02; m.x = Math.random(); }
+    const mx = (((m.x - camX) % 1) + 1) % 1, my = (((m.y - camY) % 1) + 1) % 1;
+    c.fillStyle = rgba(P.mote, (0.18 + 0.22 * Math.sin(tm * 0.001 + m.ph) ** 2) * (1 - 0.3 * d));
+    c.beginPath(); c.arc(mx * SW + Math.sin(tm * 0.0004 + m.ph) * 10 * (1 - 0.6 * d), my * SH, m.r * (1 - 0.25 * d), 0, 7); c.fill();
+  }
+
+  // near the end, the whole sky dims in a slow, uneven pulse
+  const pd = sm(0.6, 1, d);
+  if (pd > 0) {
+    const beat = Math.max(0, Math.sin(tm * 0.0009)) ** 8 + 0.6 * Math.max(0, Math.sin(tm * 0.0009 - 0.5)) ** 8;
+    c.fillStyle = `rgba(0,0,0,${0.22 * pd * beat})`; c.fillRect(0, 0, SW, SH);
+  }
+}
 
 /* =================== render loop =================== */
 let lastT = now();
@@ -927,12 +1092,7 @@ function frame(tm) {
   // background drifts with the camera during a leap
   let camX = 0, camY = 0;
   if (trans) { const e = ease(Math.min(1, (tm - trans.t0) / trans.dur)); camX = trans.v[0] * e * 0.25; camY = trans.v[1] * e * 0.25; }
-  for (const m of motes) {
-    m.y -= m.v * dt; if (m.y < -0.02) { m.y = 1.02; m.x = Math.random(); }
-    const mx = (((m.x - camX) % 1) + 1) % 1, my = (((m.y - camY) % 1) + 1) % 1;
-    ctx.fillStyle = `rgba(255,236,220,${0.18 + 0.22 * Math.sin(tm * 0.001 + m.ph) ** 2})`;
-    ctx.beginPath(); ctx.arc(mx * VW + Math.sin(tm * 0.0004 + m.ph) * 10, my * VH, m.r, 0, 7); ctx.fill();
-  }
+  drawSky(tm, dt, camX, camY);
   if (!G) return;
 
   if (trans) drawTransition(tm);
@@ -1356,6 +1516,7 @@ function loadLevel(n) {
   G = newGame(PZ);
   segs = []; queued = null; timers = []; fallers = []; hover = null;
   lay = layoutFor(PZ);
+  setSkyLevel(n);
   updateHUD();
 }
 function retry() { if (trans) return; loadLevel(LV.n); }
@@ -1501,6 +1662,7 @@ $('#soundBtn').onclick = () => { SND.on = !SND.on; store.set('sound', SND.on); s
 
 /* =================== boot =================== */
 new ResizeObserver(resize).observe($('#stage'));
+addEventListener('resize', resizeSky); resizeSky();
 soundIcon();
 resize();
 loadLevel(journey.level);
