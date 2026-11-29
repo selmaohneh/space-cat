@@ -51,7 +51,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .tabs{display:flex;gap:4px;margin-top:12px;background:rgba(0,0,0,.2);border:1px solid var(--line);border-radius:999px;padding:4px}
 .tab{flex:1;font:inherit;border:0;background:transparent;color:var(--mut);border-radius:999px;padding:8px;font-weight:800;font-size:14px;cursor:pointer;transition:.2s}
 .tab.on{background:rgba(255,255,255,.12);color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
-#sub{display:flex;justify-content:space-between;align-items:center;margin:10px 4px 0;color:var(--mut);font-size:13px;font-weight:700;min-height:30px;gap:8px}
+#sub{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:10px 4px 0;color:var(--mut);font-size:13px;font-weight:700;min-height:30px;gap:8px}
 .pips{display:inline-flex;gap:3px;margin-left:6px;vertical-align:middle}
 .pips i{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.15)}
 .pips i.f{background:linear-gradient(180deg,#ffc28f,#ff8f7e)}
@@ -60,13 +60,12 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .seg button.on{background:rgba(255,255,255,.13);color:var(--ink)}
 #stage{position:relative;flex:1;min-height:220px;touch-action:none}
 #cv{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;outline:none}
-#hud{display:flex;gap:8px;justify-content:center;margin:10px 0 4px}
+#hud{display:flex;gap:6px;justify-content:center}
+#mapBtn{justify-self:end}
 .stat{display:flex;align-items:center;gap:7px;padding:6px 12px;border-radius:16px;background:var(--glass);border:1px solid var(--line);transition:.3s}
 .stat b{font-size:17px;font-variant-numeric:tabular-nums;min-width:1ch;text-align:center}
 .stat span{font-size:11px;color:var(--mut);font-weight:800;text-transform:uppercase;letter-spacing:.07em}
 .stat svg{width:20px;height:20px;flex:none}
-#keyStat{opacity:.3}
-#keyStat.has{opacity:1;border-color:rgba(255,214,107,.55);box-shadow:0 0 22px rgba(255,214,107,.25)}
 kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px}
 
 .modal{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(8,5,20,.55);
@@ -108,12 +107,7 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 #lvBox .lab{font-size:12px;color:var(--mut);font-weight:800;text-transform:uppercase;letter-spacing:.08em}
 #lvNum{font-size:26px;font-weight:900;font-variant-numeric:tabular-nums}
 #sub .best{color:var(--mut)}
-.tag{font-size:11px;font-weight:800;padding:3px 8px;border-radius:999px;text-transform:uppercase;letter-spacing:.06em;margin-left:6px}
-.tag.new{background:rgba(94,242,201,.15);color:var(--mint);border:1px solid rgba(94,242,201,.35)}
-.tag.calm{background:rgba(108,196,255,.12);color:#9fd6ff;border:1px solid rgba(108,196,255,.3)}
 #introBtns{flex-direction:column;align-items:center}
-.tag.rainbow{color:#fff;border:1px solid rgba(255,255,255,.35);
-  background:linear-gradient(90deg,#ff5f7e,#ffb35c,#ffe66b,#5ef2a0,#5ec8ff,#9b7bff,#ff6fd8);background-size:200% 100%;animation:rbw 4s linear infinite;text-shadow:0 1px 2px rgba(0,0,0,.45)}
 .btn.rainbow{color:#fff;border-color:transparent;text-shadow:0 1px 2px rgba(0,0,0,.45);
   background:linear-gradient(90deg,#ff5f7e,#ffb35c,#e8c94a,#3fd98c,#45b4ff,#8f6bff,#ff5fc8,#ff5f7e);background-size:200% 100%;animation:rbw 4s linear infinite;box-shadow:0 6px 24px rgba(160,120,255,.35)}
 @keyframes rbw{to{background-position:-200% 0}}
@@ -149,20 +143,29 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 body{touch-action:none}
 .card{touch-action:pan-y}
 @media (max-width:480px){
+  #sub{gap:6px;margin-left:2px;margin-right:2px}
+  #hud{gap:4px}
+  .stat{padding:4px 7px;gap:4px}
+  .stat b{font-size:14px}
+  .stat svg{width:15px;height:15px}
+  #mapBtn{padding:5px 9px}
+  #mapBtn .best{display:none}
+  #lvBox{gap:5px}
+  #lvNum{font-size:22px}
   #app{padding-left:max(6px,env(safe-area-inset-left));padding-right:max(6px,env(safe-area-inset-right))}
 }
 /* phones held sideways: info and buttons move to a side column, the board gets the full height */
 @media (orientation:landscape) and (max-height:560px){
   #app{max-width:none;display:grid;grid-template-columns:minmax(150px,200px) 1fr;column-gap:10px;
-    grid-template-rows:auto auto auto 1fr;grid-template-areas:"head stage" "sub stage" "hud stage" ". stage";
+    grid-template-rows:auto auto 1fr;grid-template-areas:"head stage" "sub stage" ". stage";
     padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
   header{grid-area:head;flex-wrap:wrap}
   .brand{font-size:19px}
-  #sub{grid-area:sub;flex-direction:column;align-items:flex-start;margin:10px 0 0}
+  #sub{grid-area:sub;display:flex;flex-direction:column;align-items:flex-start;margin:10px 0 0}
+  #mapBtn{order:2}
   #lvBox{flex-wrap:wrap}
-  .tag{margin-left:0}
   #stage{grid-area:stage;min-height:0}
-  #hud{grid-area:hud;justify-content:flex-start;flex-wrap:wrap;margin-top:10px}
+  #hud{justify-content:flex-start;flex-wrap:wrap}
 }
 </style>
 </head>
@@ -183,22 +186,18 @@ body{touch-action:none}
     </div>
   </header>
   <div id="sub">
-    <div id="lvBox" title="All levels"><span class="lab">Level</span><span id="lvNum">1</span><span id="lvTags"></span></div>
+    <div id="lvBox" title="All levels"><span class="lab">Level</span><span id="lvNum">1</span></div>
+    <div id="hud">
+      <div class="stat" id="timeStat" title="Total time on the journey">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#9fd6ff" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M10 2.5h4M12 2.5V5"/></svg>
+        <b id="timeNum">0:00</b>
+      </div>
+      <div class="stat" id="jumpStat" title="Total jumps on the journey">
+        <svg viewBox="0 0 24 24" fill="#ffc28f"><ellipse cx="12" cy="16" rx="4.6" ry="3.8"/><circle cx="6" cy="10.5" r="2.1"/><circle cx="10" cy="7" r="2.1"/><circle cx="14" cy="7" r="2.1"/><circle cx="18" cy="10.5" r="2.1"/></svg>
+        <b id="jumpNum">0</b>
+      </div>
+    </div>
     <button class="btn small" id="mapBtn" title="All levels">▦ <b id="bestNum">0</b><span class="best">/200</span></button>
-  </div>
-
-  <div id="hud">
-    <div class="stat" id="timeStat" title="Total time on the journey">
-      <svg viewBox="0 0 24 24" fill="none" stroke="#9fd6ff" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M10 2.5h4M12 2.5V5"/></svg>
-      <b id="timeNum">0:00</b>
-    </div>
-    <div class="stat" id="jumpStat" title="Total jumps on the journey">
-      <svg viewBox="0 0 24 24" fill="#ffc28f"><ellipse cx="12" cy="16" rx="4.6" ry="3.8"/><circle cx="6" cy="10.5" r="2.1"/><circle cx="10" cy="7" r="2.1"/><circle cx="14" cy="7" r="2.1"/><circle cx="18" cy="10.5" r="2.1"/></svg>
-      <b id="jumpNum">0</b>
-    </div>
-    <div class="stat" id="keyStat" title="Key">
-      <svg viewBox="0 0 24 24"><circle cx="7" cy="12" r="4.2" fill="none" stroke="#ffd34d" stroke-width="2.6"/><path d="M11 12h10M17 12v3.5M20 12v2.5" stroke="#ffd34d" stroke-width="2.6" stroke-linecap="round"/></svg>
-    </div>
   </div>
 
   <div id="stage"><canvas id="cv" tabindex="0"></canvas></div>
@@ -397,7 +396,7 @@ function tryGen(rng, L) {
       let w;
       if (!t) { if (done && !forced) return; w = numbered < L.tiles ? 1 : 0.8; }
       else if (t.type === 'num') { if (t.n >= max || t.arrow != null) return; w = t.n === 1 ? 1.25 : 0.75; }
-      else if (t.type === 'goal' || t.type === 'start' || t.type === 'switch') return;
+      else if (t.type === 'goal' || t.type === 'start' || t.type === 'switch' || t.type === 'lock') return;   // these crumble after one visit
       else if (t.type === 'toggle') w = 0.8;
       else w = 0.4;
       if (k === prevK) w *= 0.3;
@@ -519,7 +518,8 @@ function newGame(pz) {
   for (const t of pz.tiles) tiles.set(K(t.x, t.y), { ...t, gone: false, press: -1e9, pop: -1e9, rise: -1e9 });
   return { pz, tiles, px: pz.start.x, py: pz.start.y, hasKey: false, swOn: false, phase: 0, phT: -1e9, moves: 0, status: 'play', why: '', face: pz.inDir, path: [] };
 }
-function remaining(g) { let n = 0; for (const t of g.tiles.values()) if (t.type === 'num' && !t.gone && t.n > 0) n++; return n; }
+// What still stands between you and the flag: every unspent number and every lock not yet opened.
+function remaining(g) { let n = 0; for (const t of g.tiles.values()) if (!t.gone && ((t.type === 'num' && t.n > 0) || (t.type === 'lock' && t.lock))) n++; return n; }
 function enterable(g, x, y) {
   const t = g.tiles.get(K(x, y));
   if (!t || t.gone) return 'void';
@@ -532,8 +532,8 @@ function enterable(g, x, y) {
 }
 // An arrow platform only lets you leave the way it points.
 function canLeave(g, d) { const t = g.tiles.get(K(g.px, g.py)); return !(t && t.arrow >= 0 && d !== t.arrow); }
-// Platforms that fall away as you step off: spent numbers, the start pad and a pulled lever.
-const crumbles = t => (t.type === 'num' && t.n <= 0) || t.type === 'start' || t.type === 'switch';
+// Platforms that fall away as you step off: spent numbers, the start pad, a pulled lever and an opened lock.
+const crumbles = t => (t.type === 'num' && t.n <= 0) || t.type === 'start' || t.type === 'switch' || (t.type === 'lock' && !t.lock);
 /* One player input. Ice keeps you sliding the same way, a spring throws you two cells on;
    both carry on into the void if there is nothing to land on. ev.chain lists every leg. */
 function step(g, d) {
@@ -1547,7 +1547,7 @@ function animateEvent(ev) {
   }
   if (ev.warp) segs.push({ k: 'warp', ax: ev.tile.x, ay: ev.tile.y, bx: ev.warp.x, by: ev.warp.y, t0: tm + T, dur: 380 });
   if (ev.crumble) crumbleFx(ev.crumble, tm);
-  const t = ev.tile, rem = remaining(G), tot = PZ.tiles.filter(q => q.type === 'num').length;
+  const t = ev.tile, rem = remaining(G), tot = PZ.tiles.filter(q => q.type === 'num' || q.type === 'lock').length;
   if (ev.sw) { ev.tile.flip = tm + T; let i = 0; for (const h of G.tiles.values()) if (h.hidden) h.rise = tm + T + 260 + (i++) * 110; }
   if (ev.toggle) G.phT = tm + T;
   later(T, () => {
@@ -1608,15 +1608,9 @@ function afterMove() {
 
 /* =================== HUD & controls =================== */
 function updateHUD() {
-  $('#keyStat').classList.toggle('has', G.hasKey);
-  $('#keyStat').style.display = PZ.tiles.some(t => t.key) ? '' : 'none';
   $('#jumpNum').textContent = journey.jumps || 0;
   $('#lvNum').textContent = LV.n;
   $('#bestNum').textContent = solvedCount();
-  const tags = [];
-  if (LV.breather) tags.push('<span class="tag calm">breather</span>');
-  if (LV.endless) tags.push('<span class="tag rainbow">rainbow</span>');
-  $('#lvTags').innerHTML = tags.join('');
 }
 function btn(label, fn, cls = '') { const b = document.createElement('button'); b.className = 'btn ' + cls; b.innerHTML = label; b.onclick = () => { SND.init(); fn(); }; return b; }
 
@@ -1765,7 +1759,7 @@ const INTROS = {
       [{ type: 'goal' }, 'Flag', 'opens when all numbers are gone']], btn: 'Start the journey' },
   3: { items: [[{ type: 'solid' }, 'Stone', 'never crumbles, land as often as you like']] },
   4: { items: [[{ type: 'key', key: 1 }, 'Key', 'land on it to pick it up'],
-    [{ type: 'lock', lock: 1 }, 'Lock', 'needs the key to enter']] },
+    [{ type: 'lock', lock: 1 }, 'Lock', 'open it with the key before the flag; it crumbles as you leave']] },
   9: { items: [[{ type: 'switch' }, 'Lever', 'raises the dashed platforms'],
     [{ type: 'num', n: 1 }, 'Dashed', 'not there until the lever is pulled', { ghost: true }]] },
   15: { items: [[{ type: 'warp', c: 0 }, 'Warp', 'teleports to its twin colour']] },
