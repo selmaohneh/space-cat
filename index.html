@@ -112,6 +112,19 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 .tag.new{background:rgba(94,242,201,.15);color:var(--mint);border:1px solid rgba(94,242,201,.35)}
 .tag.calm{background:rgba(108,196,255,.12);color:#9fd6ff;border:1px solid rgba(108,196,255,.3)}
 #introBtns{flex-direction:column;align-items:center}
+.tag.rainbow{color:#fff;border:1px solid rgba(255,255,255,.35);
+  background:linear-gradient(90deg,#ff5f7e,#ffb35c,#ffe66b,#5ef2a0,#5ec8ff,#9b7bff,#ff6fd8);background-size:200% 100%;animation:rbw 4s linear infinite;text-shadow:0 1px 2px rgba(0,0,0,.45)}
+.btn.rainbow{color:#fff;border-color:transparent;text-shadow:0 1px 2px rgba(0,0,0,.45);
+  background:linear-gradient(90deg,#ff5f7e,#ffb35c,#e8c94a,#3fd98c,#45b4ff,#8f6bff,#ff5fc8,#ff5f7e);background-size:200% 100%;animation:rbw 4s linear infinite;box-shadow:0 6px 24px rgba(160,120,255,.35)}
+@keyframes rbw{to{background-position:-200% 0}}
+#mapRainbow{margin:0 0 14px}
+#mapRainbow:empty{display:none}
+#finM .card{text-align:center}
+#finM .kpis{grid-template-columns:repeat(2,1fr)}
+#finM .kpi b{font-size:24px}
+#finM .row{flex-direction:column;align-items:stretch}
+#finM .row .btn{width:100%}
+#finNote{min-height:18px;margin-top:8px;font-size:12.5px;color:var(--mint);font-weight:800}
 #introRules:empty{display:none}
 #lvBox{cursor:pointer}
 #mapBtn b{font-variant-numeric:tabular-nums}
@@ -198,8 +211,31 @@ body{touch-action:none}
     <h2 id="mapTitle">The journey</h2>
     <p class="lead" id="mapLead"></p>
     <div class="prog"><i id="progBar"></i></div>
+    <div class="row" id="mapRainbow"></div>
     <div class="map" id="map"></div>
     <div class="mapkey"><span><i class="k solved"></i>solved</span><span><i class="k cur"></i>you are here</span><span><i class="k open"></i>open</span><span><i class="k locked"></i>locked</span></div>
+  </div>
+</div>
+
+<div class="modal" id="finM">
+  <div class="card">
+    <button class="btn icon x" data-close>✕</button>
+    <div class="big">🏆</div>
+    <h2>Congratulations!</h2>
+    <p class="lead">Space Cat made it across all 200 levels, out of the dark and home.</p>
+    <div class="kpis">
+      <div class="kpi"><b id="finLv">200</b><span>levels</span></div>
+      <div class="kpi"><b id="finTime">0:00</b><span>time</span></div>
+      <div class="kpi"><b id="finJumps">0</b><span>jumps</span></div>
+      <div class="kpi"><b id="finFalls">0</b><span>falls</span></div>
+    </div>
+    <p class="lead" id="finEndless"></p>
+    <div class="row">
+      <button class="btn primary" id="finShare">Share your journey</button>
+      <button class="btn rainbow" id="finGo">🌈 Into rainbow space</button>
+      <button class="btn" id="finMap">Level map</button>
+    </div>
+    <div id="finNote"></div>
   </div>
 </div>
 
@@ -240,7 +276,21 @@ function hashStr(s) {
 const LEVEL_COUNT = 200;
 const INTRO = { 4: 'key', 9: 'switch', 15: 'warp', 22: 'ice', 30: 'spring', 38: 'arrow', 46: 'phase' };
 const UNLOCK = [['key', 4], ['switch', 9], ['warp', 15], ['ice', 22], ['spring', 30], ['arrow', 38], ['phase', 46]];
+// Past level 200 the journey goes on forever through rainbow space: every level is a large board with
+// every mechanic mixed in, rolled at random from a per-player salt (so a level stays the same on retry).
+let ENDLESS_SALT = 0;
+const ALL_FEATS = UNLOCK.map(u => u[0]);
+function endlessParams(n) {
+  const r = mulberry32(hashStr('stepfall:endless-params:' + ENDLESS_SALT + ':' + n));
+  const feats = ALL_FEATS.slice();
+  for (let i = feats.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [feats[i], feats[j]] = [feats[j], feats[i]]; }
+  if (r() < 0.5) feats.push('warp');
+  const tiles = 22 + Math.floor(r() * 5);
+  const { inDir, outDir } = levelDirs(n);
+  return { n, tiles, max: 4, W: 7, H: 8, feats, solids: r() < 0.5 ? 0 : 1, inDir, outDir, breather: false, intro: null, endless: true };
+}
 function levelParams(n) {
+  if (n > LEVEL_COUNT) return endlessParams(n);
   const r = mulberry32(hashStr('stepfall:params:' + n));
   const finale = n === LEVEL_COUNT;
   const breather = n % 5 === 0 && !INTRO[n] && !finale;
@@ -262,13 +312,16 @@ function levelParams(n) {
 }
 // Direction you travel when entering level n (inDir) and when leaving it (outDir).
 // The exit of level n is the entry of level n+1, and you never exit back the way you came.
+const dirCache = [];
 function levelDirs(n) {
-  let inDir = 1, outDir = 1;
-  for (let i = 1; i <= n; i++) {
+  let inDir = 1, outDir = 1, i0 = 1;
+  for (let k = Math.min(n, dirCache.length - 1); k >= 1; k--) if (dirCache[k]) { ({ inDir, outDir } = dirCache[k]); i0 = k + 1; break; }
+  for (let i = i0; i <= n; i++) {
     inDir = outDir;
     const r = mulberry32(hashStr('stepfall:exit:' + i));
     const opts = [0, 1, 2, 3].filter(d => d !== OPP(inDir));
     outDir = i === 1 ? 1 : opts[Math.floor(r() * opts.length)];
+    if (i % 50 === 0 || i === n) dirCache[i] = { inDir, outDir };
   }
   return { inDir, outDir };
 }
@@ -533,7 +586,10 @@ const store = {
 };
 let journey = store.get('journey', { level: 1, falls: 0 });
 if (!journey.solved) { journey.solved = []; for (let i = 1; i < (journey.best || 1); i++) journey.solved[i] = 1; }
-journey.level = Math.max(1, Math.min(LEVEL_COUNT, journey.level || 1));
+if (!journey.salt) journey.salt = (Math.random() * 4294967296) >>> 0;
+ENDLESS_SALT = journey.salt;
+journey.level = Math.max(1, journey.level || 1);
+if (!journey.done) journey.level = Math.min(LEVEL_COUNT, journey.level);
 const saveJourney = () => store.set('journey', journey);
 journey.time = journey.time || 0; journey.jumps = journey.jumps || 0;
 function fmtTime(ms) {
@@ -542,7 +598,7 @@ function fmtTime(ms) {
 }
 const solvedCount = () => journey.solved.filter(Boolean).length;
 const frontier = () => { let n = 1; while (n < LEVEL_COUNT && journey.solved[n]) n++; return n; };   // first unsolved
-const isOpen = n => n === 1 || journey.solved[n] || journey.solved[n - 1] || n <= frontier();
+const isOpen = n => n > LEVEL_COUNT ? !!journey.done && n <= (journey.endless || LEVEL_COUNT + 1) : n === 1 || journey.solved[n] || journey.solved[n - 1] || n <= frontier();
 
 /* =================== app state =================== */
 const $ = s => document.querySelector(s);
@@ -928,7 +984,13 @@ function skyAt(d) {
 }
 const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-function setSkyLevel(n) { skyTarget = Math.pow((n - 1) / (LEVEL_COUNT - 1), 1.15); if (skyD < 0) skyD = skyTarget; }
+// Rainbow space (past level 200) sits on a deep dark-blue base, with colour drifting through it.
+let skyRb = -1, skyRbTarget = 0;
+function setSkyLevel(n) {
+  const rb = n > LEVEL_COUNT;
+  skyTarget = rb ? 0.5 : Math.pow((n - 1) / (LEVEL_COUNT - 1), 1.15); skyRbTarget = rb ? 1 : 0;
+  if (skyD < 0) { skyD = skyTarget; skyRb = skyRbTarget; }
+}
 function resizeSky() {
   SDPR = Math.min(window.devicePixelRatio || 1, 1.5);
   SW = innerWidth; SH = innerHeight;
@@ -969,10 +1031,12 @@ function drawSky(tm, dt, camX, camY) {
   if (skyD < 0) return;
   skyD += (skyTarget - skyD) * Math.min(1, dt * 1.6);
   if (Math.abs(skyTarget - skyD) < 0.0005) skyD = skyTarget;
-  const d = skyD, P = skyAt(d), c = sctx;
-  if (Math.abs(d - skyCacheD) > 0.002 || !skyCache) buildSkyCache(d, P);
-  if (Math.abs(d - lastBodyD) > 0.01) {
-    lastBodyD = d;
+  skyRb += (skyRbTarget - skyRb) * Math.min(1, dt * 1.2);
+  if (Math.abs(skyRbTarget - skyRb) < 0.001) skyRb = skyRbTarget;
+  const rb = skyRb, D = skyD, d = D * (1 - rb), P = skyAt(D), c = sctx;   // d: how eerie it feels; rainbow space lifts the gloom
+  if (Math.abs(D - skyCacheD) > 0.002 || !skyCache) buildSkyCache(D, P);
+  if (Math.abs(D - lastBodyD) > 0.01) {
+    lastBodyD = D;
     document.body.style.background = rgba(P.bot, 1);
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', `rgb(${P.top.join(',')})`);
   }
@@ -980,6 +1044,32 @@ function drawSky(tm, dt, camX, camY) {
   c.imageSmoothingEnabled = true;
   c.drawImage(skyCache, 0, 0, SW, SH);
   const M = Math.min(SW, SH);
+  const hue0 = tm * 0.012;   // the rainbow slowly turns
+
+  // rainbow space: big soft clouds of colour drifting and shifting hue
+  if (rb > 0.01) {
+    c.save(); c.globalCompositeOperation = 'screen';
+    const R = Math.max(SW, SH);
+    for (let i = 0; i < 6; i++) {
+      const a = tm * 0.00005 * (1 + i * 0.3) + i * 1.7;
+      const x = SW * (0.5 + 0.45 * Math.cos(a + i * 1.05)), y = SH * (0.5 + 0.45 * Math.sin(a * 1.3 + i * 2.1));
+      const h = (hue0 + i * 60) % 360, g = c.createRadialGradient(x, y, 0, x, y, R * 0.34);
+      g.addColorStop(0, `hsla(${h},100%,52%,${0.42 * rb})`); g.addColorStop(0.5, `hsla(${h},100%,48%,${0.16 * rb})`); g.addColorStop(1, `hsla(${h},100%,45%,0)`);
+      c.fillStyle = g; c.fillRect(0, 0, SW, SH);
+    }
+    // a faint aurora ribbon across the sky
+    c.lineCap = 'round';
+    for (let k = 0; k < 7; k++) {
+      c.strokeStyle = `hsla(${(hue0 * 2 + k * 51) % 360},100%,65%,${0.07 * rb})`; c.lineWidth = M * 0.05;
+      c.beginPath();
+      for (let x = -20; x <= SW + 20; x += 20) {
+        const y = SH * 0.32 + k * M * 0.03 + Math.sin(x * 0.006 + tm * 0.0004 + k * 0.3) * SH * 0.06;
+        x < 0 ? c.moveTo(x, y) : c.lineTo(x, y);
+      }
+      c.stroke();
+    }
+    c.restore();
+  }
 
   // stars: plenty and warm at first; they go out one by one and the survivors turn cold and restless
   for (const st of stars) {
@@ -990,8 +1080,14 @@ function drawSky(tm, dt, camX, camY) {
     const n = Math.sin(tm * 0.0057 * st.sp + st.ph * 3) * Math.sin(tm * 0.0021 + st.ph * 5);   // irregular flicker
     const restless = n > 0.75 - 0.2 * d ? 0.15 : 1;
     const tw = calm * (1 - d) + (0.55 + 0.25 * calm) * restless * d;
+    if (rb > 0.01) {
+      const tw2 = 0.55 + 0.45 * Math.sin(tm * 0.002 * st.sp + st.ph);
+      c.fillStyle = `hsla(${(hue0 * 3 + st.ph * 51) % 360},100%,${78 - 10 * st.z}%,${rb * tw2 * (0.55 + 0.45 * st.z)})`;
+      c.beginPath(); c.arc(x, y, st.r * 1.3, 0, 7); c.fill();
+      if (rb > 0.98) continue;
+    }
     const col = st.red && d > 0.6 ? P.star.map((v, j) => Math.round(v + ([170, 60, 60][j] - v) * sm(0.6, 1, d))) : P.star;
-    c.fillStyle = rgba(col, Math.min(1, tw * live * (0.5 + 0.5 * st.z)));
+    c.fillStyle = rgba(col, Math.min(1, tw * live * (0.5 + 0.5 * st.z)) * (1 - rb));
     const r = st.r * (1 + 0.35 * (1 - d));
     c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
     if (st.r > 1.3 && d < 0.5) {   // friendly sparkle on the biggest stars
@@ -1003,11 +1099,17 @@ function drawSky(tm, dt, camX, camY) {
   // a planet: pastel and ringed in daylight, sliding into eclipse until only a thin dim rim is left
   {
     const px = SW * 0.82 - camX * SW * 0.08, py = SH * 0.17 - camY * SH * 0.08, pr = M * 0.085;
-    const base = [255 - 140 * d, 190 - 140 * d, 160 - 120 * d].map(Math.round);
+    const base = [255 - 140 * d - 45 * rb, 190 - 140 * d - 40 * rb, 160 - 120 * d + 70 * rb].map(Math.round);
     const lit = 1 - sm(0.05, 0.95, d) * 0.93;
     c.save();
     const ringA = 0.55 * (1 - sm(0.2, 0.8, d)) + 0.08;
-    const ring = () => { c.strokeStyle = `rgba(${[255 - 120 * d, 220 - 150 * d, 200 - 140 * d].map(Math.round).join(',')},${ringA})`; c.lineWidth = pr * 0.12; c.beginPath(); c.ellipse(px, py, pr * 1.7, pr * 0.42, -0.35, 0, 7); c.stroke(); };
+    const ring = () => {
+      c.strokeStyle = `rgba(${[255 - 120 * d, 220 - 150 * d, 200 - 140 * d].map(Math.round).join(',')},${ringA * (1 - rb)})`; c.lineWidth = pr * 0.12; c.beginPath(); c.ellipse(px, py, pr * 1.7, pr * 0.42, -0.35, 0, 7); c.stroke();
+      if (rb > 0.01) for (let k = 0; k < 6; k++) {
+        c.strokeStyle = `hsla(${(hue0 * 2 + k * 60) % 360},100%,62%,${0.75 * rb})`; c.lineWidth = pr * 0.045;
+        c.beginPath(); c.ellipse(px, py, pr * (1.45 + k * 0.07), pr * (0.36 + k * 0.017), -0.35, 0, 7); c.stroke();
+      }
+    };
     // back half of the ring
     c.save(); c.beginPath(); c.rect(px - pr * 3, py - pr * 3, pr * 6, pr * 3); c.clip(); ring(); c.restore();
     const pg = c.createRadialGradient(px - pr * 0.35, py - pr * 0.35, pr * 0.1, px, py, pr);
@@ -1027,7 +1129,7 @@ function drawSky(tm, dt, camX, camY) {
   }
 
   // a starless hole opens in the lower left and slowly breathes
-  const hv = sm(0.35, 1, d);
+  const hv = sm(0.35, 1, d) * (1 - rb);
   if (hv > 0) {
     const hx = SW * 0.2 - camX * SW * 0.04, hy = SH * 0.72 - camY * SH * 0.04;
     const breath = 1 + 0.035 * Math.sin(tm * 0.00045) + 0.02 * Math.sin(tm * 0.0011 + 1);
@@ -1052,12 +1154,13 @@ function drawSky(tm, dt, camX, camY) {
     if (m.y < -0.02) { m.y = 1.02; m.x = Math.random(); }
     if (m.y > 1.02) { m.y = -0.02; m.x = Math.random(); }
     const mx = (((m.x - camX) % 1) + 1) % 1, my = (((m.y - camY) % 1) + 1) % 1;
-    c.fillStyle = rgba(P.mote, (0.18 + 0.22 * Math.sin(tm * 0.001 + m.ph) ** 2) * (1 - 0.3 * d));
+    const ma = (0.18 + 0.22 * Math.sin(tm * 0.001 + m.ph) ** 2) * (1 - 0.3 * d);
+    c.fillStyle = rb > 0.5 ? `hsla(${(hue0 * 4 + m.ph * 60) % 360},100%,72%,${ma * 1.6})` : rgba(P.mote, ma);
     c.beginPath(); c.arc(mx * SW + Math.sin(tm * 0.0004 + m.ph) * 10 * (1 - 0.6 * d), my * SH, m.r * (1 - 0.25 * d), 0, 7); c.fill();
   }
 
   // near the end, the whole sky dims in a slow, uneven pulse
-  const pd = sm(0.6, 1, d);
+  const pd = sm(0.6, 1, d) * (1 - rb);
   if (pd > 0) {
     const beat = Math.max(0, Math.sin(tm * 0.0009)) ** 8 + 0.6 * Math.max(0, Math.sin(tm * 0.0009 - 0.5)) ** 8;
     c.fillStyle = `rgba(0,0,0,${0.22 * pd * beat})`; c.fillRect(0, 0, SW, SH);
@@ -1070,7 +1173,7 @@ const ease = p => p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
 let lastSave = 0, shownSec = -1;
 // The journey clock runs while you are on the page and no dialog is open, and stops once all are solved.
 function tickClock(ms) {
-  if (document.hidden || document.querySelector('.modal.open') || solvedCount() >= LEVEL_COUNT) return;
+  if (document.hidden || document.querySelector('.modal.open') || (journey.done && LV && LV.n <= LEVEL_COUNT)) return;
   journey.time += Math.min(ms, 1000);
   const sec = Math.floor(journey.time / 1000);
   if (sec !== shownSec) { shownSec = sec; $('#timeNum').textContent = fmtTime(journey.time); }
@@ -1486,8 +1589,13 @@ function afterMove() {
   journey.jumps++;
   updateHUD();
   if (G.status === 'won') {
-    journey.solved[LV.n] = 1; saveJourney(); updateHUD();
-    if (LV.n >= LEVEL_COUNT) later(1200, () => { finaleFx(); showMap(true); });
+    if (LV.n > LEVEL_COUNT) { journey.endless = Math.max(journey.endless || 0, LV.n + 1); journey.endlessBest = Math.max(journey.endlessBest || 0, LV.n); }
+    else journey.solved[LV.n] = 1;
+    if (LV.n === LEVEL_COUNT && !journey.done && solvedCount() >= LEVEL_COUNT)
+      journey.done = { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0, at: Date.now() };
+    saveJourney(); updateHUD();
+    if (LV.n === LEVEL_COUNT && journey.done) later(1200, () => { finaleFx(); showFinale(); });
+    else if (LV.n === LEVEL_COUNT) later(1200, () => showMap(false));
     else later(150 + 650, startLeap);
   }
   else if (G.status === 'lost') {
@@ -1505,6 +1613,7 @@ function updateHUD() {
   $('#bestNum').textContent = solvedCount();
   const tags = [];
   if (LV.breather) tags.push('<span class="tag calm">breather</span>');
+  if (LV.endless) tags.push('<span class="tag rainbow">rainbow</span>');
   $('#lvTags').innerHTML = tags.join('');
 }
 function btn(label, fn, cls = '') { const b = document.createElement('button'); b.className = 'btn ' + cls; b.innerHTML = label; b.onclick = () => { SND.init(); fn(); }; return b; }
@@ -1512,7 +1621,7 @@ function btn(label, fn, cls = '') { const b = document.createElement('button'); 
 /* =================== levels =================== */
 function loadLevel(n) {
   LV = levelParams(n);
-  PZ = generate(hashStr('stepfall:journey:' + n), LV);
+  PZ = generate(hashStr(n > LEVEL_COUNT ? 'stepfall:endless:' + ENDLESS_SALT + ':' + n : 'stepfall:journey:' + n), LV);
   G = newGame(PZ);
   segs = []; queued = null; timers = []; fallers = []; hover = null;
   lay = layoutFor(PZ);
@@ -1563,9 +1672,79 @@ function showMap(finale) {
     if (open) b.onclick = () => { SND.init(); jumpTo(i); };
     m.append(b);
   }
+  const rb = $('#mapRainbow'); rb.innerHTML = '';
+  if (journey.done) {
+    const at = journey.endless || LEVEL_COUNT + 1;
+    rb.append(btn(LV.n > LEVEL_COUNT ? `🌈 You are in rainbow space · level ${LV.n}` : `🌈 Into rainbow space · level ${at}`, () => jumpTo(at), 'rainbow'));
+    rb.append(btn('🏆 Journey stats', showFinale));
+  }
   openModal('#mapM');
   m.querySelector('.cur')?.scrollIntoView({ block: 'center' });
 }
+/* =================== finale =================== */
+const fmtN = v => Number(v || 0).toLocaleString('en');
+function showFinale() {
+  const d = journey.done || { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0 };
+  $('#finTime').textContent = fmtTime(d.time);
+  $('#finJumps').textContent = fmtN(d.jumps);
+  $('#finFalls').textContent = fmtN(d.falls);
+  const eb = journey.endlessBest || 0;
+  $('#finEndless').textContent = eb ? `Rainbow space: ${eb - LEVEL_COUNT} level${eb - LEVEL_COUNT === 1 ? '' : 's'} beyond the end, so far.`
+    : 'Beyond level 200 lies rainbow space: endless, random and very hard levels.';
+  const at = journey.endless || LEVEL_COUNT + 1;
+  $('#finGo').textContent = LV.n > LEVEL_COUNT ? '🌈 Back to rainbow space' : `🌈 Into rainbow space · level ${at}`;
+  $('#finGo').onclick = () => { SND.init(); if (LV.n > LEVEL_COUNT) closeModals(); else jumpTo(at); };
+  $('#finNote').textContent = '';
+  openModal('#finM');
+}
+function shareText() {
+  const d = journey.done || { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0 };
+  const eb = journey.endlessBest || 0;
+  return `🐱🚀 I guided Space Cat across all ${LEVEL_COUNT} levels in ${fmtTime(d.time)}, with ${fmtN(d.jumps)} jumps and ${fmtN(d.falls)} falls`
+    + (eb ? `, then ${eb - LEVEL_COUNT} more out in rainbow space 🌈` : '') + '. Can you make it too?';
+}
+// A square picture of the stats to go along with the shared text.
+function shareCard() {
+  const c = document.createElement('canvas'); c.width = c.height = 1080;
+  const g = c.getContext('2d'), d = journey.done || { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0 };
+  const bg = g.createLinearGradient(0, 0, 0, 1080); bg.addColorStop(0, '#2a1f5c'); bg.addColorStop(1, '#0d0a20'); g.fillStyle = bg; g.fillRect(0, 0, 1080, 1080);
+  for (let i = 0; i < 7; i++) {
+    const rg = g.createRadialGradient(150 + i * 130, 980, 0, 150 + i * 130, 980, 420);
+    rg.addColorStop(0, `hsla(${i * 50},90%,62%,.32)`); rg.addColorStop(1, `hsla(${i * 50},90%,62%,0)`); g.fillStyle = rg; g.fillRect(0, 0, 1080, 1080);
+  }
+  const r = mulberry32(7); for (let i = 0; i < 140; i++) { g.fillStyle = `rgba(255,245,230,${0.3 + r() * 0.6})`; g.beginPath(); g.arc(r() * 1080, r() * 1080, r() * 2.4 + 0.6, 0, 7); g.fill(); }
+  g.textAlign = 'center'; g.fillStyle = '#fff';
+  g.font = `900 64px ${FONT}`; g.fillText('🏆', 540, 220);
+  g.font = `900 92px ${FONT}`; g.fillText('Space Cat', 540, 340);
+  g.font = `800 44px ${FONT}`; g.fillStyle = '#ffd66b'; g.fillText(`All ${LEVEL_COUNT} levels crossed`, 540, 420);
+  const kp = [[fmtTime(d.time), 'time'], [fmtN(d.jumps), 'jumps'], [fmtN(d.falls), 'falls']];
+  if (journey.endlessBest) kp.push([`+${journey.endlessBest - LEVEL_COUNT}`, 'rainbow levels']);
+  kp.forEach(([v, l], i) => {
+    const w = 1080 / kp.length, x = w * i + w / 2;
+    g.fillStyle = '#fff'; g.font = `900 ${kp.length > 3 ? 60 : 72}px ${FONT}`; g.fillText(v, x, 600);
+    g.fillStyle = '#b9b0dc'; g.font = `800 30px ${FONT}`; g.fillText(l.toUpperCase(), x, 650);
+  });
+  return new Promise(res => c.toBlob(res, 'image/png'));
+}
+async function shareJourney() {
+  const text = shareText(), url = /^https?:/.test(location.href) ? location.href.split('#')[0] : '';
+  const note = m => $('#finNote').textContent = m;
+  try {
+    if (navigator.share) {
+      const blob = await shareCard().catch(() => null);
+      const file = blob && new File([blob], 'space-cat.png', { type: 'image/png' });
+      const data = { title: 'Space Cat', text: url ? text + ' ' + url : text };
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) data.files = [file];
+      await navigator.share(data);
+      return;
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url ? text + ' ' + url : text); note('Copied to the clipboard, paste it anywhere!'); }
+  catch (e) { note(text); }
+}
+$('#finShare').onclick = () => { SND.init(); shareJourney(); };
+$('#finMap').onclick = () => { SND.init(); showMap(false); };
+
 function finaleFx() {
   const cols = ['#ffd66b', '#ff8f7e', '#5ef2c9', '#b18cff', '#6cc4ff', '#fff'];
   for (let k = 0; k < 5; k++) later(k * 260, () => burst(VW * (0.2 + Math.random() * 0.6), VH * 0.4, 50, cols, { v: 380, up: 240, g: 520, life: 1.8, s: 6, sh: 'r' }));
