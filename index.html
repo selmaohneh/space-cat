@@ -58,7 +58,8 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .seg{display:inline-flex;gap:2px;background:rgba(0,0,0,.2);border:1px solid var(--line);border-radius:999px;padding:3px}
 .seg button{font:inherit;border:0;background:transparent;color:var(--mut);border-radius:999px;padding:4px 10px;font-weight:800;font-size:12px;cursor:pointer}
 .seg button.on{background:rgba(255,255,255,.13);color:var(--ink)}
-#stage{position:relative;flex:1;min-height:220px;touch-action:none}
+/* the board bleeds to the screen edges: bigger platforms, and the leap to the next level slides in from the real edge */
+#stage{position:relative;flex:1;min-height:220px;touch-action:none;margin:0 calc(50% - 50vw)}
 #cv{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;outline:none}
 #hud{display:flex;gap:6px;justify-content:center}
 #mapBtn{justify-self:end}
@@ -164,7 +165,7 @@ body{touch-action:none}
   #sub{grid-area:sub;display:flex;flex-direction:column;align-items:flex-start;margin:10px 0 0}
   #mapBtn{order:2}
   #lvBox{flex-wrap:wrap}
-  #stage{grid-area:stage;min-height:0}
+  #stage{grid-area:stage;min-height:0;margin:0 calc(env(safe-area-inset-right) - max(10px, env(safe-area-inset-right))) 0 0}
   #hud{justify-content:flex-start;flex-wrap:wrap}
 }
 </style>
@@ -629,44 +630,102 @@ const later = (ms, fn) => timers.push({ at: now() + ms, fn });
 const NAMES = { key: 'Key & lock', switch: 'Lever', warp: 'Warps', ice: 'Ice', spring: 'Spring', arrow: 'Arrows', phase: 'Red / blue' };
 
 /* =================== sound =================== */
+// Everything runs through a small "space" bus: a soft compressor plus a dark, ping-pong-ish echo,
+// so blips ring out like radio pings in a big empty void. Hops climb a major pentatonic scale as the
+// level empties out, so every landing sounds like progress.
 const SND = {
-  ac: null, on: store.get('sound', true),
+  ac: null, on: store.get('sound', true), out: null, echo: null, lastHop: 0, combo: 0,
   init() {
-    if (!this.ac) { try { this.ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+    if (!this.ac) {
+      try {
+        const c = this.ac = new (window.AudioContext || window.webkitAudioContext)();
+        const comp = c.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
+        const master = c.createGain(); master.gain.value = 0.9; comp.connect(master).connect(c.destination);
+        this.out = comp;
+        const send = c.createGain(), dl = c.createDelay(1), fb = c.createGain(), lp = c.createBiquadFilter(), wet = c.createGain();
+        dl.delayTime.value = 0.23; fb.gain.value = 0.38; lp.type = 'lowpass'; lp.frequency.value = 2200; wet.gain.value = 0.5;
+        send.connect(dl); dl.connect(lp).connect(fb).connect(dl); lp.connect(wet).connect(comp);
+        this.echo = send;
+      } catch (e) {}
+    }
     if (this.ac && this.ac.state === 'suspended') this.ac.resume();
   },
-  tone(f, d = 0.12, type = 'sine', v = 0.12, slide = 0, delay = 0) {
+  // route a voice to the dry bus and (optionally) into the echo
+  wire(node, echo) { node.connect(this.out); if (echo) { const g = this.ac.createGain(); g.gain.value = echo; node.connect(g).connect(this.echo); } },
+  tone(f, d = 0.12, type = 'sine', v = 0.12, slide = 0, delay = 0, echo = 0.35, atk = 0.008) {
     if (!this.on || !this.ac) return;
     const c = this.ac, t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();
     o.type = type; o.frequency.setValueAtTime(f, t);
     if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f * slide), t + d);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
-    o.connect(g).connect(c.destination); o.start(t); o.stop(t + d + 0.03);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + atk); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g); this.wire(g, echo); o.start(t); o.stop(t + d + 0.05);
   },
-  noise(d = 0.3, v = 0.18, f = 700, delay = 0) {
+  // FM bell: a shimmering, glassy "ping", the voice of the stars
+  bell(f, d = 0.6, v = 0.08, delay = 0, ratio = 3.01, idx = 2.2, echo = 0.5) {
+    if (!this.on || !this.ac) return;
+    const c = this.ac, t = c.currentTime + delay, car = c.createOscillator(), mod = c.createOscillator(), mg = c.createGain(), g = c.createGain();
+    car.frequency.value = f; mod.frequency.value = f * ratio;
+    mg.gain.setValueAtTime(f * idx, t); mg.gain.exponentialRampToValueAtTime(f * 0.05, t + d);
+    mod.connect(mg).connect(car.frequency);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    car.connect(g); this.wire(g, echo); car.start(t); mod.start(t); car.stop(t + d + 0.05); mod.stop(t + d + 0.05);
+  },
+  noise(d = 0.3, v = 0.18, f = 700, delay = 0, f2 = 0, type = 'lowpass', echo = 0.15, q = 0.8) {
     if (!this.on || !this.ac) return;
     const c = this.ac, t = c.currentTime + delay, len = Math.floor(c.sampleRate * d), b = c.createBuffer(1, len, c.sampleRate), a = b.getChannelData(0);
     for (let i = 0; i < len; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
     const s = c.createBufferSource(), fl = c.createBiquadFilter(), g = c.createGain();
-    s.buffer = b; fl.type = 'lowpass'; fl.frequency.value = f; g.gain.value = v;
-    s.connect(fl).connect(g).connect(c.destination); s.start(t);
+    s.buffer = b; fl.type = type; fl.Q.value = q; fl.frequency.setValueAtTime(f, t);
+    if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t + d);
+    g.gain.value = v;
+    s.connect(fl).connect(g); this.wire(g, echo); s.start(t);
   },
-  hop(p) { const sc = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24]; const st = sc[Math.min(sc.length - 1, Math.floor(p * sc.length))]; this.tone(392 * Math.pow(2, st / 12), 0.13, 'triangle', 0.11); },
-  crumble() { this.noise(0.35, 0.22, 520); this.tone(140, 0.25, 'sine', 0.08, 0.5); },
-  bump() { this.tone(110, 0.1, 'sine', 0.12, 0.7); },
-  key() { [880, 1175, 1568].forEach((f, i) => this.tone(f, 0.18, 'sine', 0.09, 0, i * 0.07)); },
-  unlock() { this.tone(1400, 0.05, 'square', 0.04); this.tone(900, 0.05, 'square', 0.04, 0, 0.06); [523, 659, 784].forEach((f, i) => this.tone(f, 0.3, 'triangle', 0.07, 0, 0.1 + i * 0.03)); },
-  sw() { this.tone(180, 0.12, 'square', 0.05, 1.8); [392, 494, 587, 784].forEach((f, i) => this.tone(f, 0.35, 'sine', 0.06, 0, 0.12 + i * 0.06)); },
-  warp() { this.tone(260, 0.4, 'sine', 0.1, 4); this.tone(520, 0.4, 'triangle', 0.04, 3, 0.05); },
-  open() { [784, 988, 1175, 1568].forEach((f, i) => this.tone(f, 0.5, 'sine', 0.06, 0, i * 0.09)); },
-  win() { [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => this.tone(f, 0.45, 'triangle', 0.09, 0, i * 0.09)); },
-  fall() { this.tone(620, 0.85, 'sine', 0.1, 0.12); this.noise(0.6, 0.06, 1200, 0.1); },
-  leap() { this.tone(300, 0.55, 'sine', 0.09, 2.6); this.tone(600, 0.5, 'triangle', 0.03, 2, 0.05); this.noise(0.45, 0.04, 2500); },
-  slide() { this.noise(0.28, 0.07, 3200); this.tone(1200, 0.25, 'sine', 0.03, 1.4); },
-  boing() { this.tone(160, 0.32, 'sine', 0.12, 3.2); this.tone(320, 0.22, 'triangle', 0.04, 2.5, 0.03); },
-  toggle(ph) { const b = ph ? 440 : 330; this.tone(b, 0.1, 'square', 0.04); this.tone(b * 1.5, 0.25, 'triangle', 0.08, 0, 0.07); },
-  rocket() { this.noise(1.0, 0.07, 900); this.tone(110, 0.9, 'sawtooth', 0.025, 2.2); },
-  lose() { this.tone(330, 0.7, 'triangle', 0.1, 0.45); this.tone(247, 0.8, 'sine', 0.07, 0.5, 0.15); }
+  // p = how much of the level is done (0..1). Quick hops in a row add a little sparkle on top.
+  hop(p) {
+    const sc = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28];
+    const st = sc[Math.min(sc.length - 1, Math.floor(p * (sc.length - 1) + 0.0001))];
+    const f = 330 * Math.pow(2, st / 12), now = this.ac ? this.ac.currentTime : 0;
+    this.combo = now - this.lastHop < 0.6 ? Math.min(this.combo + 1, 8) : 0; this.lastHop = now;
+    this.tone(f * 0.5, 0.09, 'sine', 0.13, 1.6, 0, 0, 0.004);              // soft "bwip" of the paws
+    this.bell(f, 0.34, 0.07, 0.005, 2.0, 1.4, 0.4);                          // the note itself
+    if (this.combo >= 3) this.bell(f * 2, 0.25, 0.025 + this.combo * 0.003, 0.05, 3.01, 1.2, 0.6);
+  },
+  crumble() { this.noise(0.5, 0.2, 1400, 0, 90, 'lowpass', 0.2); this.tone(120, 0.4, 'sine', 0.09, 0.4, 0, 0.1); },
+  bump() { this.tone(150, 0.12, 'sine', 0.12, 0.6, 0, 0, 0.003); this.noise(0.08, 0.06, 500, 0, 0, 'lowpass', 0); },
+  key() { [988, 1319, 1661, 1976].forEach((f, i) => this.bell(f, 0.5, 0.06, i * 0.06, 3.5, 1.6, 0.6)); this.noise(0.4, 0.03, 6000, 0.05, 9000, 'highpass', 0.5); },
+  unlock() {
+    this.tone(1600, 0.04, 'square', 0.03, 0.5, 0, 0); this.tone(1000, 0.05, 'square', 0.03, 0.5, 0.05, 0);   // mechanical clack-clack
+    this.noise(0.25, 0.06, 400, 0.08, 4000, 'bandpass', 0.2, 2);                                            // hiss of the airlock
+    [523, 784, 1047].forEach((f, i) => this.bell(f, 0.6, 0.05, 0.14 + i * 0.05, 2.0, 1.4));
+  },
+  sw() {
+    this.tone(90, 0.25, 'sawtooth', 0.04, 3, 0, 0.2);                                                       // power-up hum
+    [392, 494, 587, 784, 988].forEach((f, i) => this.bell(f, 0.55, 0.05, 0.12 + i * 0.07, 2.0, 1.6));
+  },
+  warp() { this.tone(200, 0.45, 'sine', 0.1, 6, 0, 0.5); this.tone(403, 0.45, 'triangle', 0.04, 5, 0.03, 0.6); this.noise(0.45, 0.05, 300, 0, 5000, 'bandpass', 0.4, 4); },
+  open() {                                                                 // all numbers gone: the flag lights up
+    [784, 988, 1175, 1568].forEach((f, i) => this.bell(f, 0.8, 0.06, i * 0.08, 2.0, 1.8, 0.6));
+    this.tone(392, 0.9, 'triangle', 0.035, 1, 0, 0.5, 0.15);
+  },
+  win() {                                                                  // little victory fanfare
+    const n = [523, 659, 784, 1047];
+    n.forEach((f, i) => { this.tone(f, 0.22, 'square', 0.025, 1, i * 0.08, 0.3); this.bell(f * 2, 0.5, 0.04, i * 0.08, 3.01, 1.2); });
+    [523, 659, 784, 1047, 1319].forEach(f => this.tone(f, 1.1, 'triangle', 0.035, 1, 0.34, 0.6, 0.02));
+    this.noise(0.9, 0.03, 5000, 0.34, 12000, 'highpass', 0.6);
+  },
+  fall() { this.tone(880, 1.0, 'sine', 0.09, 0.1, 0, 0.5); this.tone(886, 1.0, 'triangle', 0.03, 0.1, 0, 0.5); this.noise(0.8, 0.05, 2500, 0.1, 200, 'lowpass', 0.3); },
+  leap() {                                                                 // whoosh off into the next sector
+    this.noise(0.8, 0.12, 300, 0, 6000, 'bandpass', 0.4, 1.5);
+    this.tone(220, 0.7, 'sine', 0.08, 4, 0, 0.4, 0.05); this.tone(330, 0.6, 'triangle', 0.03, 4, 0.05, 0.5, 0.05);
+  },
+  slide() { this.noise(0.3, 0.06, 4000, 0, 1500, 'bandpass', 0.3, 3); this.bell(1760, 0.3, 0.025, 0, 1.5, 1); },
+  boing() { this.tone(180, 0.35, 'sine', 0.12, 3.5, 0, 0.3, 0.004); this.tone(360, 0.25, 'triangle', 0.035, 3, 0.03, 0.4); },
+  toggle(ph) { const b = ph ? 523 : 392; this.tone(b * 0.5, 0.1, 'square', 0.03, 1.5, 0, 0.1); this.bell(b, 0.4, 0.06, 0.05, ph ? 3.01 : 2.0, 1.5); },
+  rocket() { this.noise(1.2, 0.08, 200, 0, 1800, 'lowpass', 0.2); this.tone(70, 1.1, 'sawtooth', 0.03, 3, 0, 0.2, 0.1); },
+  lose() {                                                                 // gentle "wah-wah", not a punishment: try again
+    this.tone(392, 0.35, 'triangle', 0.07, 0.94, 0, 0.4); this.tone(349, 0.5, 'triangle', 0.07, 0.9, 0.3, 0.5);
+    this.bell(523, 0.9, 0.03, 0.75, 2.0, 1);                               // a hopeful ping at the end
+  }
 };
 
 /* =================== visuals =================== */
@@ -694,6 +753,13 @@ function starPath(c, x, y, R, r) {
 function stoneRivets(c, x, y, w, h, s) {
   c.fillStyle = 'rgba(40,50,90,.35)';
   for (const [a, b] of [[0.13, 0.22], [0.87, 0.22], [0.13, 0.78], [0.87, 0.78]]) { c.beginPath(); c.arc(x + w * a, y + h * b, s * 0.03, 0, 7); c.fill(); }
+}
+// hairline cracks across a platform top: it will crumble as you leave
+function drawCracks(c, x, y, w, h, s, a = 0.55) {
+  c.save(); c.strokeStyle = `rgba(40,30,60,${a})`; c.lineWidth = Math.max(1, s * 0.022); c.lineCap = 'round'; c.lineJoin = 'round';
+  c.beginPath(); c.moveTo(x + w * 0.18, y + h * 0.3); c.lineTo(x + w * 0.42, y + h * 0.5); c.lineTo(x + w * 0.38, y + h * 0.8);
+  c.moveTo(x + w * 0.42, y + h * 0.5); c.lineTo(x + w * 0.7, y + h * 0.38); c.lineTo(x + w * 0.86, y + h * 0.6);
+  c.moveTo(x + w * 0.7, y + h * 0.38); c.lineTo(x + w * 0.66, y + h * 0.12); c.stroke(); c.restore();
 }
 function drawKey(c, x, y, sz, ang, gold = true) {
   c.save(); c.translate(x, y); c.rotate(ang);
@@ -876,12 +942,11 @@ function drawTile(c, t, cx, cy, s, o) {
   c.textAlign = 'center'; c.textBaseline = 'middle';
   if (t.type === 'switch') {
     const age = o.swOn ? tm - (t.flip == null ? -1e9 : t.flip) : -1;
-    const f = Math.max(0, Math.min(1, (age - 650) / 350));      // 0 = joystick, 1 = stone
+    const f = Math.max(0, Math.min(1, (age - 650) / 350));      // 0 = joystick, 1 = spent, cracked stone
     if (f < 1) { c.save(); c.globalAlpha *= 1 - f; drawJoystick(c, cx, cy, s, t, o); c.restore(); }
-    if (f > 0) {
+    if (f > 0) {                                                  // pulled levers crumble as you leave: no ∞ here
       c.save(); c.globalAlpha *= f;
-      stoneRivets(c, x, y, w, h, s);
-      c.fillStyle = 'rgba(40,50,90,.4)'; c.font = `900 ${s * 0.34}px ${FONT}`; c.fillText('∞', cx, cy + s * 0.01);
+      stoneRivets(c, x, y, w, h, s); drawCracks(c, x, y, w, h, s);
       c.restore();
     }
   }
@@ -892,6 +957,11 @@ function drawTile(c, t, cx, cy, s, o) {
     stoneRivets(c, x, y, w, h, s);
     if (t.key) drawKey(c, cx + s * 0.02, cy + s * 0.01, s * 0.62, -0.35);
     else drawPadlock(c, cx, cy + s * 0.02, s * 0.62);
+  }
+  else if (t.type === 'lock') {                 // opened: it crumbles as you leave, so it is no ∞ stone
+    stoneRivets(c, x, y, w, h, s);
+    drawPadlock(c, cx, cy + s * 0.02, s * 0.62, true);
+    drawCracks(c, x, y, w, h, s);
   }
   else if (t.type === 'num') {
     if (t.n > 0 && t.arrow >= 0) {
@@ -904,13 +974,9 @@ function drawTile(c, t, cx, cy, s, o) {
       c.font = `900 ${s * 0.34}px ${FONT}`; c.fillText(t.n, 0, 0);
       c.restore();
     } else {
-      // cracked: about to crumble
-      c.strokeStyle = 'rgba(40,30,60,.55)'; c.lineWidth = Math.max(1, s * 0.022); c.lineCap = 'round';
-      c.beginPath(); c.moveTo(x + w * 0.18, y + h * 0.3); c.lineTo(x + w * 0.42, y + h * 0.5); c.lineTo(x + w * 0.38, y + h * 0.8);
-      c.moveTo(x + w * 0.42, y + h * 0.5); c.lineTo(x + w * 0.7, y + h * 0.38); c.lineTo(x + w * 0.86, y + h * 0.6);
-      c.moveTo(x + w * 0.7, y + h * 0.38); c.lineTo(x + w * 0.66, y + h * 0.12); c.stroke();
+      drawCracks(c, x, y, w, h, s);           // cracked: about to crumble
     }
-  } else if (t.type === 'solid' || t.type === 'key' || t.type === 'lock') {
+  } else if (t.type === 'solid' || t.type === 'key') {
     stoneRivets(c, x, y, w, h, s);
     c.fillStyle = 'rgba(40,50,90,.4)'; c.font = `900 ${s * 0.34}px ${FONT}`; c.fillText('∞', cx, cy + s * 0.01);
   } else if (t.type === 'start') {
@@ -961,7 +1027,7 @@ function resize() {
   if (PZ) lay = layoutFor(PZ);
 }
 function layoutFor(pz) {
-  let s = Math.min((VW - 4) / (pz.w + 0.15), (VH - 6) / (pz.h * 0.8 + 0.95));
+  let s = Math.min((VW - 10) / (pz.w + 0.15), (VH - 6) / (pz.h * 0.8 + 0.95));
   s = Math.max(24, Math.min(s, 110));
   const rowH = s * 0.8, bw = pz.w * s, bh = pz.h * rowH + s * 0.6;
   return { s, rowH, ox: (VW - bw) / 2 + s / 2, oy: (VH - bh) / 2 + s * 0.45 + rowH / 2 };
