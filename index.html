@@ -550,7 +550,8 @@ function canLeave(g, d) { const t = g.tiles.get(K(g.px, g.py)); return !(t && t.
 // Platforms that fall away as you step off: spent numbers, the start pad, a pulled lever and an opened lock.
 const crumbles = t => (t.type === 'num' && t.n <= 0) || t.type === 'start' || t.type === 'switch' || (t.type === 'lock' && !t.lock);
 /* One player input. Ice keeps you sliding the same way, a spring throws you two cells on;
-   both carry on into the void if there is nothing to land on. ev.chain lists every leg. */
+   both carry on into the void if there is nothing to land on, and smash into a lock you
+   have no key for or a flag that is still sealed, and fall. ev.chain lists every leg. */
 function step(g, d) {
   if (g.status !== 'play') return { err: 'over' };
   if (!canLeave(g, d)) { g.face = d; return { err: 'arrow' }; }
@@ -577,7 +578,10 @@ function step(g, d) {
       const mx = g.px + DIRV[d][0] * dist, my = g.py + DIRV[d][1] * dist, w = enterable(g, mx, my);
       if (t.type === 'spring') ev.spring = true; else ev.slide = true;
       if (w === 'void') { g.status = 'lost'; g.why = 'fell'; ev.fall = { ax: g.px, ay: g.py, bx: mx, by: my, jump: dist === 2 }; return ev; }
-      if (w !== 'ok') break;                     // blocked by a lock or a sealed flag: stay put
+      if (w !== 'ok') {                          // thrown into a lock or a sealed flag: crash and fall
+        g.status = 'lost'; g.why = 'fell'; ev.fall = { ax: g.px, ay: g.py, bx: mx, by: my, jump: dist === 2, hit: true };
+        return ev;
+      }
       nx = mx; ny = my; k = dist === 2 ? 'jump' : 'slide';
       continue;
     }
@@ -1333,7 +1337,8 @@ function drawBoard(g, L, ox, oy, tm, nb) {
     const k = K(t.x, t.y);
     const hl = nb && nb.has(k) ? (hover === k ? 1 : 0.45) : 0;
     const isSealed = t.type === 'goal' && sealed;
-    drawTile(ctx, t, cx, cy, s, { tm, swOn: g.swOn, phase: g.phase, sealed: isSealed, hl, alpha });
+    const td = t.shownUntil > tm ? { ...t, n: t.shownN } : t;
+    drawTile(ctx, td, cx, cy, s, { tm, swOn: g.swOn, phase: g.phase, sealed: isSealed, hl, alpha });
   }
 }
 function drawFallers(tm) {
@@ -1430,6 +1435,20 @@ function playerScreen(tm) {
       const e = 1 - Math.pow(1 - p, 3);
       const [, sy] = scr(x, y);
       lift = -(1 - e) * (VH - sy + s * 1.5); rocket = 1 - Math.max(0, (p - 0.82) / 0.18);
+    } else if (seg.k === 'fall' && seg.hit) {
+      // thrown into a block that will not let you in: fly at it, smack into its side, drop away
+      const HIT = seg.hit, reach = seg.jump ? 0.78 : 0.55;
+      if (p < HIT) {
+        const q = p / HIT, e = seg.jump ? q : q * q;
+        x = seg.ax + (seg.bx - seg.ax) * e * reach; y = seg.ay + (seg.by - seg.ay) * e * reach;
+        if (seg.jump) lift = Math.sin(q * Math.PI * 0.75) * s * 1.1;
+        sq = seg.jump ? -0.15 : 0.06;
+      } else {
+        const f = (p - HIT) / (1 - HIT), back = reach - 0.18 * Math.min(1, f * 4);
+        x = seg.ax + (seg.bx - seg.ax) * back; y = seg.ay + (seg.by - seg.ay) * back;
+        lift = (seg.jump ? Math.sin(Math.PI * 0.75) * s * 1.1 : 0) - f * f * s * 4.5;
+        scale = 1 - f * 0.75; sq = f < 0.15 ? 0.25 * (1 - f / 0.15) : 0;
+      }
     } else if (seg.k === 'fall') {
       const q = Math.min(1, p / 0.25), e = 1 - (1 - q) * (1 - q);
       x = seg.ax + (seg.bx - seg.ax) * e * 0.85; y = seg.ay + (seg.by - seg.ay) * e * 0.85;
@@ -1622,16 +1641,25 @@ function animateEvent(ev) {
   }
   if (ev.fall) {
     const f = ev.fall;
-    segs.push({ k: 'fall', ax: f.ax, ay: f.ay, bx: f.bx, by: f.by, t0: tm + T, dur: 900 });
-    if (f.jump) later(T, () => SND.boing()); else if (T) later(T, () => SND.slide());
+    const dur = f.hit ? 1100 : 900, hitAt = f.jump ? 0.3 : 0.15;
+    segs.push({ k: 'fall', ax: f.ax, ay: f.ay, bx: f.bx, by: f.by, jump: f.jump, hit: f.hit ? hitAt : 0, t0: tm + T, dur });
+    if (f.jump) later(T, () => { SND.boing(); const sp = G.tiles.get(K(f.ax, f.ay)); if (sp) sp.press = now(); });
+    else if (T) later(T, () => SND.slide());
     if (ev.crumble) crumbleFx(ev.crumble, tm);
-    later(T + 140, () => SND.fall());
-    later(T + 950, () => SND.lose());
+    if (f.hit) later(T + dur * hitAt, () => {        // smack: the block shudders, stars fly
+      SND.bump();
+      const b = G.tiles.get(K(f.bx, f.by)); if (b) b.press = now();
+      const reach = f.jump ? 0.78 : 0.55, [ax, ay] = scr(f.ax, f.ay), [bx, by] = scr(f.bx, f.by);
+      burst(ax + (bx - ax) * reach, ay + (by - ay) * reach - (f.jump ? s * 0.9 : s * 0.2), 14, ['#fff', '#ffe58f', '#ff9c8a'], { v: 150, g: 200, life: 0.6, s: s * 0.035, sh: 's' });
+    });
+    later(T + (f.hit ? dur * hitAt + 120 : 140), () => SND.fall());
+    later(T + dur + 50, () => SND.lose());
     return;
   }
   if (ev.warp) segs.push({ k: 'warp', ax: ev.tile.x, ay: ev.tile.y, bx: ev.warp.x, by: ev.warp.y, t0: tm + T, dur: 380 });
   if (ev.crumble) crumbleFx(ev.crumble, tm);
   const t = ev.tile, rem = remaining(G), tot = PZ.tiles.filter(q => q.type === 'num' || q.type === 'lock').length;
+  if (t.type === 'num') { t.shownN = t.n + 1; t.shownUntil = tm + T; }   // keep showing the old number until the cat lands
   if (ev.sw) { ev.tile.flip = tm + T; let i = 0; for (const h of G.tiles.values()) if (h.hidden) h.rise = tm + T + 260 + (i++) * 110; }
   if (ev.toggle) G.phT = tm + T;
   later(T, () => {
@@ -1686,7 +1714,8 @@ function afterMove() {
   }
   else if (G.status === 'lost') {
     journey.falls = (journey.falls || 0) + 1; saveJourney();
-    later(1150, respawn);
+    const l = segs[segs.length - 1];
+    later(Math.max(1150, l ? l.t0 + l.dur - now() + 250 : 0), respawn);
   }
 }
 
@@ -1847,8 +1876,8 @@ const INTROS = {
   8: { items: [[{ type: 'switch' }, 'Lever', 'raises the dashed platforms'],
     [{ type: 'num', n: 1 }, 'Dashed', 'not there until the lever is pulled', { ghost: true }]] },
   12: { items: [[{ type: 'warp', c: 0 }, 'Warp', 'teleports to its twin colour']] },
-  17: { items: [[{ type: 'ice' }, 'Ice', 'you slide on until you land']] },
-  22: { items: [[{ type: 'spring' }, 'Spring', 'bounces you 2 cells on']] },
+  17: { items: [[{ type: 'ice' }, 'Ice', 'you slide on until you land; sliding into a lock or the sealed flag knocks you off']] },
+  22: { items: [[{ type: 'spring' }, 'Spring', 'bounces you 2 cells on; bouncing into a lock or the sealed flag knocks you off']] },
   28: { items: [[{ type: 'num', n: 1, arrow: 1 }, 'Arrow', 'leave only the way it points']] },
   34: { items: [[{ type: 'num', n: 1, ph: 0 }, 'Red / blue', 'solid only while lit'],
     [{ type: 'toggle' }, 'Toggle', 'swaps red and blue platforms']] },
