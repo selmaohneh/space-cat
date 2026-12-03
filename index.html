@@ -200,7 +200,6 @@ body{touch-action:none}
       Space Cat
     </div>
     <div class="hbtns">
-      <button class="btn icon" id="undoBtn" title="Undo last hop (Z)" aria-label="Undo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
       <button class="btn icon" id="restartBtn" title="Restart level (R)" aria-label="Restart level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
       <button class="btn icon" id="hintBtn" title="Hint (H)" aria-label="Hint"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21.5h4"/><path d="M12 2.5a6.5 6.5 0 0 0-3.8 11.8c.5.4.8 1 .8 1.7h6c0-.7.3-1.3.8-1.7A6.5 6.5 0 0 0 12 2.5Z"/></svg></button>
       <button class="btn icon" id="soundBtn" title="Sound" aria-label="Toggle sound"></button>
@@ -245,10 +244,10 @@ body{touch-action:none}
     <h2>Congratulations!</h2>
     <p class="lead">Space Cat made it across all 100 levels, out of the dark and home.</p>
     <div class="kpis">
-      <div class="kpi"><b id="finLv">100</b><span>levels</span></div>
       <div class="kpi"><b id="finTime">0:00</b><span>time</span></div>
       <div class="kpi"><b id="finJumps">0</b><span>jumps</span></div>
       <div class="kpi"><b id="finFalls">0</b><span>falls</span></div>
+      <div class="kpi"><b id="finHints">0</b><span>hints</span></div>
     </div>
     <p class="lead" id="finEndless"></p>
     <div class="row">
@@ -619,7 +618,7 @@ function step(g, d) {
   else if (t.type === 'goal') g.status = 'won';
   return ev;
 }
-/* Snapshots of the mutable game state, for undo and for the hint search. */
+/* Snapshots of the mutable game state, for the hint search. */
 function snap(g) {
   const t = [];
   for (const q of g.tiles.values()) t.push(q.n, q.gone, q.key, q.lock);
@@ -669,7 +668,7 @@ ENDLESS_SALT = journey.salt;
 journey.level = Math.max(1, journey.level || 1);
 // the journey used to be 200 levels: anyone who has already crossed all of today's levels is through to rainbow space
 if (!journey.done && Array.from({ length: LEVEL_COUNT }, (_, i) => journey.solved[i + 1]).every(Boolean))
-  journey.done = { time: journey.time || 0, jumps: journey.jumps || 0, falls: journey.falls || 0, at: Date.now() };
+  journey.done = { time: journey.time || 0, jumps: journey.jumps || 0, falls: journey.falls || 0, hints: journey.hints || 0, at: Date.now() };
 if (!journey.done) journey.level = Math.min(LEVEL_COUNT, journey.level);
 const saveJourney = () => store.set('journey', journey);
 journey.time = journey.time || 0; journey.jumps = journey.jumps || 0;
@@ -688,7 +687,6 @@ let G = null, PZ = null, LV = null;
 let segs = [], queued = null, timers = [], parts = [], fallers = [];
 let hover = null, shakeT = -1e9, shakeD = 0, landT = -1e9, winT = -1e9;
 let trans = null;                        // leap-to-next-level transition
-let hist = [];                           // undo: snapshots taken before each hop on this level
 let hint = null;                         // { d, t0 } while a hint arrow is showing
 let lay = { s: 60, rowH: 48, ox: 0, oy: 0 }, VW = 0, VH = 0, DPR = 1;
 const now = () => performance.now();
@@ -786,7 +784,6 @@ const SND = {
   },
   slide() { this.noise(0.3, 0.06, 4000, 0, 1500, 'bandpass', 0.3, 3); this.bell(1760, 0.3, 0.025, 0, 1.5, 1); },
   boing() { this.tone(180, 0.35, 'sine', 0.12, 3.5, 0, 0.3, 0.004); this.tone(360, 0.25, 'triangle', 0.035, 3, 0.03, 0.4); },
-  undo() { this.tone(660, 0.16, 'sine', 0.08, 0.6, 0, 0.3, 0.004); this.bell(440, 0.3, 0.035, 0.04, 2.0, 1.2, 0.3); },
   hint() { [880, 1175].forEach((f, i) => this.bell(f, 0.45, 0.05, i * 0.07, 2.0, 1.4, 0.5)); },
   toggle(ph) { const b = ph ? 523 : 392; this.tone(b * 0.5, 0.1, 'square', 0.03, 1.5, 0, 0.1); this.bell(b, 0.4, 0.06, 0.05, ph ? 3.01 : 2.0, 1.5); },
   rocket() { this.noise(1.2, 0.08, 200, 0, 1800, 'lowpass', 0.2); this.tone(70, 1.1, 'sawtooth', 0.03, 3, 0, 0.2, 0.1); },
@@ -1695,10 +1692,9 @@ function tryMove(d) {
 }
 function doMove(d) {
   if (G.status !== 'play') return;
-  const before = snap(G);
   const ev = step(G, d);
   if (ev.err) { reject(ev.err, d); return; }
-  hist.push(before); hint = null;
+  hint = null;
   animateEvent(ev);
   afterMove();
 }
@@ -1792,7 +1788,7 @@ function afterMove() {
     if (LV.n > LEVEL_COUNT) { journey.endless = Math.max(journey.endless || 0, LV.n + 1); journey.endlessBest = Math.max(journey.endlessBest || 0, LV.n); }
     else journey.solved[LV.n] = 1;
     if (LV.n === LEVEL_COUNT && !journey.done && solvedCount() >= LEVEL_COUNT)
-      journey.done = { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0, at: Date.now() };
+      journey.done = { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0, hints: journey.hints || 0, at: Date.now() };
     saveJourney(); updateHUD();
     if (LV.n === LEVEL_COUNT && journey.done) later(1200, () => { finaleFx(); showFinale(); });
     else if (LV.n === LEVEL_COUNT) later(1200, () => showMap(false));
@@ -1810,8 +1806,7 @@ function updateHUD() {
   $('#jumpNum').textContent = journey.jumps || 0;
   $('#lvNum').textContent = LV.n;
   $('#bestNum').textContent = solvedCount();
-  $('#undoBtn').disabled = !hist.length || G.status === 'won';
-  $('#restartBtn').disabled = G.status === 'won' || (!hist.length && G.status === 'play');
+  $('#restartBtn').disabled = G.status === 'won' || (!G.path.length && G.status === 'play');
 }
 function btn(label, fn, cls = '') { const b = document.createElement('button'); b.className = 'btn ' + cls; b.innerHTML = label; b.onclick = () => { SND.init(); fn(); }; return b; }
 
@@ -1820,60 +1815,34 @@ function loadLevel(n) {
   LV = levelParams(n);
   PZ = generate(hashStr(n > LEVEL_COUNT ? 'stepfall:endless:' + ENDLESS_SALT + ':' + n : 'stepfall:journey:' + n), LV);
   G = newGame(PZ);
-  segs = []; queued = null; timers = []; fallers = []; hover = null; hist = []; hint = null;
+  segs = []; queued = null; timers = []; fallers = []; hover = null; hint = null;
   lay = layoutFor(PZ);
   setSkyLevel(n);
   updateHUD();
 }
 /* Restart: the same rocket rebuild as after a fall. */
 function retry() {
-  if (trans || !G || G.status === 'won' || (G.status === 'play' && !G.moves)) return;
+  if (trans || !G || G.status === 'won' || (G.status === 'play' && !G.path.length)) return;
   timers = []; queued = null;
   if (G.status === 'play') { G.status = 'lost'; G.why = 'fell'; }
   respawn();
 }
-/* Undo one hop, even mid-fall: the platforms it used come back and the cat is set down where it was. */
-function undo(quiet) {
-  if (trans || !G || G.status === 'won' || !hist.length) return;
-  const was = new Map([...G.tiles].map(([k, t]) => [k, { n: t.n, gone: t.gone, key: t.key, lock: t.lock }]));
-  const swWas = G.swOn, phWas = G.phase;
-  restore(G, hist.pop());
-  const tm = now();
-  timers = []; segs = []; fallers = []; queued = null; hint = null;
-  for (const [k, t] of G.tiles) {
-    const o = was.get(k);
-    t.shownUntil = 0;
-    if (o.gone && !t.gone) t.born = tm;
-    else if (o.n !== t.n || o.key !== t.key || o.lock !== t.lock) t.pop = tm;
-    if (t.hidden && swWas && !G.swOn) t.rise = -1e9;
-  }
-  if (phWas !== G.phase) G.phT = tm;
-  landT = tm;
-  if (!quiet) SND.undo();
-  updateHUD();
-}
-/* Hint: point at the next hop of a route that still works from here. If the player has already
-   cut themselves off, rewind to the last point that was still on the level's known solution. */
+/* Hint: light up the next platform of a route that still works from here: the level's own route
+   while the player is on it, otherwise one found by a quick search. If there is no way out any more,
+   the restart button lights up instead (and no hint is counted). */
 function showHint() {
-  if (trans || !G || G.status === 'won') return;
-  if (G.status === 'lost') { if (!hist.length) return; undo(true); }
-  if (animating()) return;
+  if (trans || !G || G.status !== 'play' || animating()) return;
   let d = null;
   const p = PZ.path, gp = G.path;
   let pre = 0; while (pre < gp.length && pre < p.length && gp[pre] === p[pre]) pre++;
   if (pre === gp.length) d = p[pre];
-  else {
-    const r = solve(G);
-    if (Array.isArray(r) && r.length) d = r[0];
-    else {
-      // dead end (or too tangled to tell): rewind to where the known route still held
-      while (hist.length > pre) undo(true);
-      SND.undo();
-      $('#hintBtn').classList.remove('flash'); void $('#hintBtn').offsetWidth; $('#hintBtn').classList.add('flash');
-      d = p[G.path.length];
-    }
+  else { const r = solve(G); if (Array.isArray(r) && r.length) d = r[0]; }
+  if (d == null) {
+    const rb = $('#restartBtn'); rb.classList.remove('flash'); void rb.offsetWidth; rb.classList.add('flash');
+    shakeT = now(); shakeD = G.face; SND.bump();
+    return;
   }
-  if (d == null) return;
+  if (hint && hint.d === d) return;               // already showing: don't count it twice
   hint = { d, t0: now() };
   journey.hints = (journey.hints || 0) + 1; saveJourney();
   SND.hint();
@@ -1881,8 +1850,8 @@ function showHint() {
 function drawHint(tm) {
   if (!hint || G.status !== 'play' || animating(tm)) return;
   const s = lay.s, a = (tm - hint.t0) / 1000, d = hint.d;
-  const [x0, y0] = scr(G.px, G.py), [x1, y1] = scr(G.px + DIRV[d][0], G.py + DIRV[d][1]);
-  const pulse = 0.5 + 0.5 * Math.sin(a * 6), go = 0.18 + 0.12 * Math.sin(a * 6);
+  const [x1, y1] = scr(G.px + DIRV[d][0], G.py + DIRV[d][1]);
+  const pulse = 0.5 + 0.5 * Math.sin(a * 6);
   const tx = G.px + DIRV[d][0], ty = G.py + DIRV[d][1];
   ctx.save();
   ctx.globalAlpha = Math.min(1, a * 4);
@@ -1893,11 +1862,6 @@ function drawHint(tm) {
     ctx.strokeStyle = `rgba(255,214,107,${0.6 + 0.4 * pulse})`; ctx.lineWidth = Math.max(2, s * 0.05);
     rr(ctx, x1 - w / 2, by - h / 2, w, h, s * 0.17); ctx.stroke();
   }
-  // and a bobbing arrow between the cat and it, outlined so it reads on any colour
-  const mx = x0 + (x1 - x0) * (0.5 + go * 0.4), my = y0 + (y1 - y0) * (0.5 + go * 0.4) - s * 0.3;
-  ctx.shadowBlur = 0;
-  ctx.save(); ctx.translate(mx, my); ctx.scale(1.22, 1.22); drawArrow(ctx, 0, 0, s, d, 'rgba(40,20,60,.85)'); ctx.restore();
-  drawArrow(ctx, mx, my, s, d, '#ffd66b');
   ctx.restore();
 }
 /* After a fall the level rebuilds itself and the cat comes flying back up on a little rocket. */
@@ -1929,7 +1893,7 @@ function respawn() {
 function showMap(finale) {
   const n = solvedCount();
   $('#mapTitle').textContent = finale ? 'Journey complete! 🎉' : 'The journey';
-  const stats = `⏱ ${fmtTime(journey.time)} · ${journey.jumps} jumps`;
+  const hn = journey.hints || 0, jn = journey.jumps || 0, stats = `⏱ ${fmtTime(journey.time)} · ${fmtN(jn)} jump${jn === 1 ? '' : 's'} · ${fmtN(hn)} hint${hn === 1 ? '' : 's'}`;
   $('#mapLead').textContent = finale ? `All ${LEVEL_COUNT} levels crossed in ${stats}! Revisit any level below.`
     : `${n} of ${LEVEL_COUNT} levels solved · ${stats} · tap any open level to leap there`;
   $('#progBar').style.width = (n / LEVEL_COUNT * 100) + '%';
@@ -1955,10 +1919,11 @@ function showMap(finale) {
 /* =================== finale =================== */
 const fmtN = v => Number(v || 0).toLocaleString('en');
 function showFinale() {
-  const d = journey.done || { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0 };
+  const d = journey.done || { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0, hints: journey.hints || 0 };
   $('#finTime').textContent = fmtTime(d.time);
   $('#finJumps').textContent = fmtN(d.jumps);
   $('#finFalls').textContent = fmtN(d.falls);
+  $('#finHints').textContent = fmtN(d.hints);
   const eb = journey.endlessBest || 0;
   $('#finEndless').textContent = eb ? `Rainbow space: ${eb - LEVEL_COUNT} level${eb - LEVEL_COUNT === 1 ? '' : 's'} beyond the end, so far.`
     : `Beyond level ${LEVEL_COUNT} lies rainbow space: endless, random and very hard levels.`;
@@ -1969,15 +1934,15 @@ function showFinale() {
   openModal('#finM');
 }
 function shareText() {
-  const d = journey.done || { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0 };
+  const d = journey.done || { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0, hints: journey.hints || 0 };
   const eb = journey.endlessBest || 0;
-  return `🐱🚀 I guided Space Cat across all ${LEVEL_COUNT} levels in ${fmtTime(d.time)}, with ${fmtN(d.jumps)} jumps and ${fmtN(d.falls)} falls`
+  return `🐱🚀 I guided Space Cat across all ${LEVEL_COUNT} levels in ${fmtTime(d.time)}, with ${fmtN(d.jumps)} jumps, ${fmtN(d.falls)} falls and ${d.hints ? fmtN(d.hints) : 'no'} hint${d.hints === 1 ? '' : 's'}`
     + (eb ? `, then ${eb - LEVEL_COUNT} more out in rainbow space 🌈` : '') + '. Can you make it too?';
 }
 // A square picture of the stats to go along with the shared text.
 function shareCard() {
   const c = document.createElement('canvas'); c.width = c.height = 1080;
-  const g = c.getContext('2d'), d = journey.done || { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0 };
+  const g = c.getContext('2d'), d = journey.done || { time: journey.time, jumps: journey.jumps, falls: journey.falls || 0, hints: journey.hints || 0 };
   const bg = g.createLinearGradient(0, 0, 0, 1080); bg.addColorStop(0, '#2a1f5c'); bg.addColorStop(1, '#0d0a20'); g.fillStyle = bg; g.fillRect(0, 0, 1080, 1080);
   for (let i = 0; i < 7; i++) {
     const rg = g.createRadialGradient(150 + i * 130, 980, 0, 150 + i * 130, 980, 420);
@@ -1988,13 +1953,18 @@ function shareCard() {
   g.font = `900 64px ${FONT}`; g.fillText('🏆', 540, 220);
   g.font = `900 92px ${FONT}`; g.fillText('Space Cat', 540, 340);
   g.font = `800 44px ${FONT}`; g.fillStyle = '#ffd66b'; g.fillText(`All ${LEVEL_COUNT} levels crossed`, 540, 420);
-  const kp = [[fmtTime(d.time), 'time'], [fmtN(d.jumps), 'jumps'], [fmtN(d.falls), 'falls']];
-  if (journey.endlessBest) kp.push([`+${journey.endlessBest - LEVEL_COUNT}`, 'rainbow levels']);
+  const kp = [[fmtTime(d.time), 'time'], [fmtN(d.jumps), 'jumps'], [fmtN(d.falls), 'falls'], [fmtN(d.hints), 'hints']];
   kp.forEach(([v, l], i) => {
     const w = 1080 / kp.length, x = w * i + w / 2;
-    g.fillStyle = '#fff'; g.font = `900 ${kp.length > 3 ? 60 : 72}px ${FONT}`; g.fillText(v, x, 600);
+    g.fillStyle = '#fff'; g.font = `900 56px ${FONT}`; g.fillText(v, x, 600);
     g.fillStyle = '#b9b0dc'; g.font = `800 30px ${FONT}`; g.fillText(l.toUpperCase(), x, 650);
   });
+  if (journey.endlessBest) {                     // rainbow space gets a line of its own under the stats
+    const rb = g.createLinearGradient(300, 0, 780, 0);
+    ['#ff5f7e', '#ffb35c', '#e8c94a', '#3fd98c', '#45b4ff', '#8f6bff', '#ff5fc8'].forEach((c, i) => rb.addColorStop(i / 6, c));
+    g.fillStyle = rb; g.font = `900 48px ${FONT}`;
+    g.fillText(`🌈 +${fmtN(journey.endlessBest - LEVEL_COUNT)} levels in rainbow space`, 540, 780);
+  }
   return new Promise(res => c.toBlob(res, 'image/png'));
 }
 async function shareJourney() {
@@ -2048,8 +2018,8 @@ const ICO = id => $('#' + id + ' svg').outerHTML.replace('<svg', '<svg width="14
 function controlsHTML() {
   const move = finePointer ? '<span><kbd>←↑↓→</kbd> or <kbd>WASD</kbd>, or click a platform next to the cat</span>'
     : '<span>Swipe anywhere, or tap a platform next to the cat</span>';
-  const k = finePointer ? [' <kbd>Z</kbd>', ' <kbd>R</kbd>', ' <kbd>H</kbd>', ' <kbd>M</kbd>'] : ['', '', '', ''];
-  return `${move}<span>${ICO('undoBtn')} undo${k[0]}</span><span>${ICO('restartBtn')} restart${k[1]}</span><span>${ICO('hintBtn')} hint${k[2]}</span><span>▦ levels${k[3]}</span>`;
+  const k = finePointer ? [' <kbd>R</kbd>', ' <kbd>H</kbd>', ' <kbd>M</kbd>'] : ['', '', ''];
+  return `${move}<span>${ICO('restartBtn')} restart${k[0]}</span><span>${ICO('hintBtn')} hint${k[1]}</span><span>▦ levels${k[2]}</span>`;
 }
 function buildLegend(items) {
   const el = $('#legend'); el.innerHTML = '';
@@ -2091,7 +2061,6 @@ addEventListener('keydown', e => {
   if (document.querySelector('.modal.open')) return;
   if (e.code in KEYS) { e.preventDefault(); tryMove(KEYS[e.code]); return; }
   if (e.code === 'KeyR') retry();
-  if (e.code === 'KeyZ' || e.code === 'KeyU' || e.code === 'Backspace') { e.preventDefault(); undo(); }
   if (e.code === 'KeyH') showHint();
   if (e.code === 'KeyM' || e.code === 'KeyL') showMap(false);
 });
@@ -2116,7 +2085,6 @@ cv.addEventListener('pointermove', e => {
 cv.addEventListener('pointerleave', () => hover = null);
 
 $('#mapBtn').onclick = () => showMap(false);
-$('#undoBtn').onclick = () => { SND.init(); undo(); };
 $('#restartBtn').onclick = () => { SND.init(); retry(); };
 $('#hintBtn').onclick = () => { SND.init(); showHint(); };
 $('#helpBtn').onclick = () => maybeIntro(1, true);

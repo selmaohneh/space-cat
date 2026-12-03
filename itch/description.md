@@ -10,7 +10,7 @@ Easy to learn, surprisingly hard to master. Every few levels something new shows
 
 ### Features
 - 100 hand-tuned levels on a steady difficulty curve, with a breather every fifth level
-- **Undo**, **restart** and a **hint** that always knows a way out, so you never get stuck for good
+- A **hint** button that lights up the next platform (every hint counts in your final stats), and a quick **restart**
 - A sky that slowly darkens the further you travel, and soft, spacey sound
 - Plays with keyboard, mouse or touch, on desktop and phone (portrait or landscape)
 - Progress saves automatically
@@ -20,7 +20,6 @@ Easy to learn, surprisingly hard to master. Every few levels something new shows
 | | Keyboard | Mouse / touch |
 |---|---|---|
 | Hop | Arrow keys or WASD | Click / tap a neighbouring platform, or swipe |
-| Undo | Z (or Backspace) | ↶ button |
 | Restart level | R | ↻ button |
 | Hint | H | 💡 button |
 | Level map | M | Level number or ▦ button |
