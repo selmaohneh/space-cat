@@ -741,6 +741,11 @@ const WARPC = ['#b18cff', '#ff7ac8', '#6cc4ff'];
 const SWC = '#5ef2c9';
 const PHC = ['#ff5f74', '#4fa3ff'];               // red, blue phase platforms
 
+function mixHex(a, b, f) {
+  const p = parseInt(a.slice(1), 16), q = parseInt(b.slice(1), 16);
+  const m = sh => Math.round((p >> sh & 255) + ((q >> sh & 255) - (p >> sh & 255)) * f);
+  return '#' + ((m(16) << 16) | (m(8) << 8) | m(0)).toString(16).padStart(6, '0');
+}
 function shade(hex, a) {
   const n = parseInt(hex.slice(1), 16); let r = n >> 16, g = n >> 8 & 255, b = n & 255;
   const t = a > 0 ? 255 : 0, p = Math.abs(a);
@@ -923,7 +928,11 @@ function drawTile(c, t, cx, cy, s, o) {
   else if (t.type === 'start') { top = '#f4f1fa'; side = '#3d3856'; }
   else if (t.type === 'goal') { if (o.sealed) { top = '#a39dbd'; side = '#5f5979'; } else { top = '#ffe58f'; side = '#c2952a'; } }
   else if (t.type === 'warp') { top = '#2f2852'; side = '#1a1533'; }
-  else if (t.type === 'switch' || t.type === 'spring' || t.type === 'toggle') { top = '#aab7da'; side = '#59668f'; }
+  else if (t.type === 'switch') {                // one visit, then it crumbles: a normal block, fading to spent once pulled
+    const f = o.swOn ? Math.max(0, Math.min(1, (tm - (t.flip == null ? -1e9 : t.flip) - 650) / 350)) : 0;
+    top = mixHex(NUMC[1][0], NUMC[0][0], f); side = mixHex(NUMC[1][1], NUMC[0][1], f);
+  }
+  else if (t.type === 'spring' || t.type === 'toggle') { top = '#aab7da'; side = '#59668f'; }
   else if (t.type === 'ice') { top = '#c9f1ff'; side = '#4f9ccc'; }
 
   // soft shadow far below: platforms float
@@ -954,7 +963,7 @@ function drawTile(c, t, cx, cy, s, o) {
     if (f < 1) { c.save(); c.globalAlpha *= 1 - f; drawJoystick(c, cx, cy, s, t, o); c.restore(); }
     if (f > 0) {                                                  // pulled levers crumble as you leave: no ∞ here
       c.save(); c.globalAlpha *= f;
-      stoneRivets(c, x, y, w, h, s); drawCracks(c, x, y, w, h, s);
+      drawCracks(c, x, y, w, h, s);
       c.restore();
     }
   }
