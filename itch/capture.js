@@ -32,14 +32,23 @@ const ROOT = path.resolve(__dirname, '..'), OUT = path.join(__dirname);
 
   // ---- cover 630x500 (rendered at 2x) ----
   {
-    const p = await page({ width: 630, height: 500 }, { dsf: 2, level: 24 });
-    await p.addStyleTag({ content: `header,#sub{visibility:hidden} #app{padding-top:92px}
+    const p = await page({ width: 630, height: 500 }, { dsf: 2, level: +process.env.COVER_LEVEL || 44 });   // a wide, evenly filled board
+    await p.addStyleTag({ content: `
+      /* 630x500 counts as a sideways phone; undo that layout so the board spans the full width */
+      header,#sub{display:none!important}
+      #app{display:flex!important;flex-direction:column;max-width:none;padding:84px 0 6px!important}
+      #stage{margin:0!important;flex:1}
+      /* push the sky's planet out to the right edge so it stays clear of the title */
+      #sky{transform:translate(9%,-2%) scale(1.3)}
       #ttl{position:fixed;left:0;right:0;top:20px;text-align:center;z-index:5;font-family:var(--font);color:#fff}
       #ttl h1{margin:0;font-size:54px;font-weight:900;letter-spacing:.01em;text-shadow:0 6px 30px rgba(255,150,110,.45),0 2px 0 rgba(0,0,0,.2)}
-      #ttl p{margin:2px 0 0;font-size:16px;font-weight:800;color:#ffd66b;letter-spacing:.06em;text-transform:uppercase}` });
+      #ttl p{margin:2px 0 0;font-size:16px;font-weight:800;color:#ffd66b;letter-spacing:.06em;text-transform:uppercase;text-shadow:0 2px 10px rgba(20,10,40,.7)}` });
     await p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<div id="ttl"><h1>Space Cat</h1><p>100 levels of hop &amp; crumble puzzles</p></div>'); dispatchEvent(new Event('resize')); });
-    await playHops(p, 5); await settle(p);
+    await playHops(p, 3);
+    await p.evaluate(() => { skyD = -1; setSkyLevel(8); });   // keep the friendly early-journey sky
+    await settle(p);
     await p.screenshot({ path: path.join(OUT, 'cover.png') });
+    if (process.env.COVER_ONLY) return b.close();
   }
   // ---- screenshots 1280x720 ----
   const shots = [
