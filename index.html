@@ -12,7 +12,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>Space Cat · a 100-level platform journey</title>
+<title>Space Cat · a 100-level puzzle journey</title>
+<meta name="description" content="Hop a little astronaut cat across 100 levels of crumbling space platforms. A cosy, tricky logic puzzle for keyboard, mouse and touch.">
 <style>
 :root{
   --ink:#f4efff; --mut:#a59dc6; --glass:rgba(255,255,255,.07); --line:rgba(255,255,255,.12);
@@ -121,6 +122,14 @@ kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-bottom-width
 #finM .row .btn{width:100%}
 #finNote{min-height:18px;margin-top:8px;font-size:12.5px;color:var(--mint);font-weight:800}
 #introRules:empty{display:none}
+/* the dialog's main button stays in view even when the card has to scroll (short landscape phones) */
+#introBtns{position:sticky;bottom:-20px;margin:0 -22px -20px;padding:12px 22px 16px;background:linear-gradient(180deg,rgba(27,21,55,0),#1b1537 40%)}
+.hbtns .btn.icon svg{width:18px;height:18px}
+.hbtns .btn.icon.flash{animation:flash .9s ease-out}
+@keyframes flash{0%{box-shadow:0 0 0 0 rgba(255,214,107,.8)}100%{box-shadow:0 0 0 12px rgba(255,214,107,0)}}
+.ctl{display:flex;flex-wrap:wrap;gap:6px 14px;margin:-4px 0 14px;font-size:12.5px;font-weight:700;color:var(--mut)}
+.ctl span{display:inline-flex;align-items:center;gap:5px}
+#mapHelp{margin-top:14px}
 #lvBox{cursor:pointer}
 #mapBtn b{font-variant-numeric:tabular-nums}
 .prog{height:8px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden;margin:0 0 14px}
@@ -167,7 +176,15 @@ body{touch-action:none}
   #lvBox{flex-wrap:wrap}
   #stage{grid-area:stage;min-height:0;margin:0 calc(env(safe-area-inset-right) - max(10px, env(safe-area-inset-right))) 0 0}
   #hud{justify-content:flex-start;flex-wrap:wrap}
+  .card{padding:16px 18px 14px;max-height:96dvh}
+  .card h2{font-size:21px}
+  .card .lead{margin-bottom:8px;font-size:13px}
+  .rules{font-size:13px;line-height:1.35;margin-bottom:10px}
+  .legend{margin-bottom:8px}
+  .lg canvas{width:40px;height:40px}
+  #introBtns{bottom:-14px;margin:0 -18px -14px;padding:8px 18px 10px}
 }
+@media (max-width:380px){ .brand{font-size:19px} .brand svg{width:24px;height:24px} .hbtns{gap:4px} .btn.icon{width:34px;height:34px} }
 </style>
 </head>
 <body>
@@ -183,6 +200,9 @@ body{touch-action:none}
       Space Cat
     </div>
     <div class="hbtns">
+      <button class="btn icon" id="undoBtn" title="Undo last hop (Z)" aria-label="Undo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+      <button class="btn icon" id="restartBtn" title="Restart level (R)" aria-label="Restart level"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+      <button class="btn icon" id="hintBtn" title="Hint (H)" aria-label="Hint"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21.5h4"/><path d="M12 2.5a6.5 6.5 0 0 0-3.8 11.8c.5.4.8 1 .8 1.7h6c0-.7.3-1.3.8-1.7A6.5 6.5 0 0 0 12 2.5Z"/></svg></button>
       <button class="btn icon" id="soundBtn" title="Sound" aria-label="Toggle sound"></button>
     </div>
   </header>
@@ -214,6 +234,7 @@ body{touch-action:none}
     <div class="row" id="mapRainbow"></div>
     <div class="map" id="map"></div>
     <div class="mapkey"><span><i class="k solved"></i>solved</span><span><i class="k cur"></i>you are here</span><span><i class="k open"></i>open</span><span><i class="k locked"></i>locked</span></div>
+    <div class="row" id="mapHelp"><button class="btn small" id="helpBtn">? How to play</button></div>
   </div>
 </div>
 
@@ -245,6 +266,7 @@ body{touch-action:none}
     <h2 id="introTitle"></h2>
     <p class="lead" id="introLead"></p>
     <ol class="rules" id="introRules"></ol>
+    <div class="ctl" id="introCtl"></div>
     <div class="legend" id="legend"></div>
     <div class="row" id="introBtns"></div>
   </div>
@@ -597,6 +619,41 @@ function step(g, d) {
   else if (t.type === 'goal') g.status = 'won';
   return ev;
 }
+/* Snapshots of the mutable game state, for undo and for the hint search. */
+function snap(g) {
+  const t = [];
+  for (const q of g.tiles.values()) t.push(q.n, q.gone, q.key, q.lock);
+  return { px: g.px, py: g.py, hasKey: g.hasKey, swOn: g.swOn, phase: g.phase, status: g.status, why: g.why, moves: g.moves, face: g.face, plen: g.path.length, t };
+}
+function restore(g, s) {
+  let i = 0;
+  for (const q of g.tiles.values()) { q.n = s.t[i++]; q.gone = s.t[i++]; q.key = s.t[i++]; q.lock = s.t[i++]; }
+  Object.assign(g, { px: s.px, py: s.py, hasKey: s.hasKey, swOn: s.swOn, phase: s.phase, status: s.status, why: s.why, moves: s.moves, face: s.face });
+  g.path.length = s.plen;
+}
+/* Depth-first search for a way from the current state to the flag. Returns the list of inputs,
+   null if there is provably none, or 'unknown' if the search ran out of budget. */
+function solve(g0, budget = 25000) {
+  const g = { ...g0, tiles: new Map([...g0.tiles].map(([k, t]) => [k, { ...t }])), path: g0.path.slice() };
+  const tl = [...g.tiles.values()], seen = new Set();
+  let nodes = 0, out = false;
+  const key = () => { let k = g.px + ',' + g.py + (g.hasKey ? 'k' : '') + (g.swOn ? 's' : '') + g.phase; for (const t of tl) k += t.gone ? 'x' : (t.n == null ? '' : t.n) + (t.key ? 'K' : '') + (t.lock ? 'L' : '') + '.'; return k; };
+  const dfs = () => {
+    if (g.status === 'won') return [];
+    if (g.status !== 'play') return null;
+    if (++nodes > budget) { out = true; return null; }
+    const k = key(); if (seen.has(k)) return null; seen.add(k);
+    for (let d = 0; d < 4; d++) {
+      const s = snap(g), ev = step(g, d);
+      if (!ev.err && g.status !== 'lost') { const r = dfs(); if (r) return [d, ...r]; }
+      restore(g, s);
+      if (out) return null;
+    }
+    return null;
+  };
+  const r = dfs();
+  return r || (out ? 'unknown' : null);
+}
 /*ENGINE-END*/
 
 /* =================== storage =================== */
@@ -631,6 +688,8 @@ let G = null, PZ = null, LV = null;
 let segs = [], queued = null, timers = [], parts = [], fallers = [];
 let hover = null, shakeT = -1e9, shakeD = 0, landT = -1e9, winT = -1e9;
 let trans = null;                        // leap-to-next-level transition
+let hist = [];                           // undo: snapshots taken before each hop on this level
+let hint = null;                         // { d, t0 } while a hint arrow is showing
 let lay = { s: 60, rowH: 48, ox: 0, oy: 0 }, VW = 0, VH = 0, DPR = 1;
 const now = () => performance.now();
 const later = (ms, fn) => timers.push({ at: now() + ms, fn });
@@ -727,6 +786,8 @@ const SND = {
   },
   slide() { this.noise(0.3, 0.06, 4000, 0, 1500, 'bandpass', 0.3, 3); this.bell(1760, 0.3, 0.025, 0, 1.5, 1); },
   boing() { this.tone(180, 0.35, 'sine', 0.12, 3.5, 0, 0.3, 0.004); this.tone(360, 0.25, 'triangle', 0.035, 3, 0.03, 0.4); },
+  undo() { this.tone(660, 0.16, 'sine', 0.08, 0.6, 0, 0.3, 0.004); this.bell(440, 0.3, 0.035, 0.04, 2.0, 1.2, 0.3); },
+  hint() { [880, 1175].forEach((f, i) => this.bell(f, 0.45, 0.05, i * 0.07, 2.0, 1.4, 0.5)); },
   toggle(ph) { const b = ph ? 523 : 392; this.tone(b * 0.5, 0.1, 'square', 0.03, 1.5, 0, 0.1); this.bell(b, 0.4, 0.06, 0.05, ph ? 3.01 : 2.0, 1.5); },
   rocket() { this.noise(1.2, 0.08, 200, 0, 1800, 'lowpass', 0.2); this.tone(70, 1.1, 'sawtooth', 0.03, 3, 0, 0.2, 0.1); },
   lose() {                                                                 // gentle "wah-wah", not a punishment: try again
@@ -1309,8 +1370,22 @@ function frame(tm) {
     drawBoard(G, lay, 0, 0, tm, nb);
     drawFallers(tm);
     drawPlayer(playerScreen(tm), tm);
+    drawHint(tm);
   }
   drawParticles(dt);
+  drawFocusHint();
+}
+/* Embedded in a page (itch.io), the keyboard only reaches the game once it has been clicked. */
+const finePointer = matchMedia('(pointer:fine)').matches;
+function drawFocusHint() {
+  if (!finePointer || document.hasFocus() || document.querySelector('.modal.open')) return;
+  const txt = 'Click to play', s = Math.max(13, Math.min(18, VW / 40));
+  ctx.save(); ctx.font = `800 ${s}px ${FONT}`;
+  const w = ctx.measureText(txt).width + s * 2, h = s * 2.2, x = VW / 2 - w / 2, y = VH - h - 8;
+  ctx.fillStyle = 'rgba(10,6,28,.72)'; rr(ctx, x, y, w, h, h / 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.fillStyle = '#f4efff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, VW / 2, y + h / 2 + 1);
+  ctx.restore();
 }
 function animating(tm = now()) { if (!segs.length) return false; const l = segs[segs.length - 1]; return tm < l.t0 + l.dur; }
 
@@ -1620,8 +1695,10 @@ function tryMove(d) {
 }
 function doMove(d) {
   if (G.status !== 'play') return;
+  const before = snap(G);
   const ev = step(G, d);
   if (ev.err) { reject(ev.err, d); return; }
+  hist.push(before); hint = null;
   animateEvent(ev);
   afterMove();
 }
@@ -1733,6 +1810,8 @@ function updateHUD() {
   $('#jumpNum').textContent = journey.jumps || 0;
   $('#lvNum').textContent = LV.n;
   $('#bestNum').textContent = solvedCount();
+  $('#undoBtn').disabled = !hist.length || G.status === 'won';
+  $('#restartBtn').disabled = G.status === 'won' || (!hist.length && G.status === 'play');
 }
 function btn(label, fn, cls = '') { const b = document.createElement('button'); b.className = 'btn ' + cls; b.innerHTML = label; b.onclick = () => { SND.init(); fn(); }; return b; }
 
@@ -1741,12 +1820,86 @@ function loadLevel(n) {
   LV = levelParams(n);
   PZ = generate(hashStr(n > LEVEL_COUNT ? 'stepfall:endless:' + ENDLESS_SALT + ':' + n : 'stepfall:journey:' + n), LV);
   G = newGame(PZ);
-  segs = []; queued = null; timers = []; fallers = []; hover = null;
+  segs = []; queued = null; timers = []; fallers = []; hover = null; hist = []; hint = null;
   lay = layoutFor(PZ);
   setSkyLevel(n);
   updateHUD();
 }
-function retry() { if (trans) return; loadLevel(LV.n); }
+/* Restart: the same rocket rebuild as after a fall. */
+function retry() {
+  if (trans || !G || G.status === 'won' || (G.status === 'play' && !G.moves)) return;
+  timers = []; queued = null;
+  if (G.status === 'play') { G.status = 'lost'; G.why = 'fell'; }
+  respawn();
+}
+/* Undo one hop, even mid-fall: the platforms it used come back and the cat is set down where it was. */
+function undo(quiet) {
+  if (trans || !G || G.status === 'won' || !hist.length) return;
+  const was = new Map([...G.tiles].map(([k, t]) => [k, { n: t.n, gone: t.gone, key: t.key, lock: t.lock }]));
+  const swWas = G.swOn, phWas = G.phase;
+  restore(G, hist.pop());
+  const tm = now();
+  timers = []; segs = []; fallers = []; queued = null; hint = null;
+  for (const [k, t] of G.tiles) {
+    const o = was.get(k);
+    t.shownUntil = 0;
+    if (o.gone && !t.gone) t.born = tm;
+    else if (o.n !== t.n || o.key !== t.key || o.lock !== t.lock) t.pop = tm;
+    if (t.hidden && swWas && !G.swOn) t.rise = -1e9;
+  }
+  if (phWas !== G.phase) G.phT = tm;
+  landT = tm;
+  if (!quiet) SND.undo();
+  updateHUD();
+}
+/* Hint: point at the next hop of a route that still works from here. If the player has already
+   cut themselves off, rewind to the last point that was still on the level's known solution. */
+function showHint() {
+  if (trans || !G || G.status === 'won') return;
+  if (G.status === 'lost') { if (!hist.length) return; undo(true); }
+  if (animating()) return;
+  let d = null;
+  const p = PZ.path, gp = G.path;
+  let pre = 0; while (pre < gp.length && pre < p.length && gp[pre] === p[pre]) pre++;
+  if (pre === gp.length) d = p[pre];
+  else {
+    const r = solve(G);
+    if (Array.isArray(r) && r.length) d = r[0];
+    else {
+      // dead end (or too tangled to tell): rewind to where the known route still held
+      while (hist.length > pre) undo(true);
+      SND.undo();
+      $('#hintBtn').classList.remove('flash'); void $('#hintBtn').offsetWidth; $('#hintBtn').classList.add('flash');
+      d = p[G.path.length];
+    }
+  }
+  if (d == null) return;
+  hint = { d, t0: now() };
+  journey.hints = (journey.hints || 0) + 1; saveJourney();
+  SND.hint();
+}
+function drawHint(tm) {
+  if (!hint || G.status !== 'play' || animating(tm)) return;
+  const s = lay.s, a = (tm - hint.t0) / 1000, d = hint.d;
+  const [x0, y0] = scr(G.px, G.py), [x1, y1] = scr(G.px + DIRV[d][0], G.py + DIRV[d][1]);
+  const pulse = 0.5 + 0.5 * Math.sin(a * 6), go = 0.18 + 0.12 * Math.sin(a * 6);
+  const tx = G.px + DIRV[d][0], ty = G.py + DIRV[d][1];
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, a * 4);
+  // a pulsing ring on the platform to hop to
+  if (G.tiles.has(K(tx, ty))) {
+    const by = y1 + bob(tx, ty, tm), w = s * 0.86 + s * 0.1 * pulse, h = s * 0.68 + s * 0.1 * pulse;
+    ctx.shadowColor = 'rgba(255,214,107,.95)'; ctx.shadowBlur = s * 0.3;
+    ctx.strokeStyle = `rgba(255,214,107,${0.6 + 0.4 * pulse})`; ctx.lineWidth = Math.max(2, s * 0.05);
+    rr(ctx, x1 - w / 2, by - h / 2, w, h, s * 0.17); ctx.stroke();
+  }
+  // and a bobbing arrow between the cat and it, outlined so it reads on any colour
+  const mx = x0 + (x1 - x0) * (0.5 + go * 0.4), my = y0 + (y1 - y0) * (0.5 + go * 0.4) - s * 0.3;
+  ctx.shadowBlur = 0;
+  ctx.save(); ctx.translate(mx, my); ctx.scale(1.22, 1.22); drawArrow(ctx, 0, 0, s, d, 'rgba(40,20,60,.85)'); ctx.restore();
+  drawArrow(ctx, mx, my, s, d, '#ffd66b');
+  ctx.restore();
+}
 /* After a fall the level rebuilds itself and the cat comes flying back up on a little rocket. */
 function respawn() {
   if (trans || !G || G.status !== 'lost') return;
@@ -1891,6 +2044,13 @@ const INTROS = {
   34: { items: [[{ type: 'num', n: 1, ph: 0 }, 'Red / blue', 'solid only while lit'],
     [{ type: 'toggle' }, 'Toggle', 'swaps red and blue platforms']] },
 };
+const ICO = id => $('#' + id + ' svg').outerHTML.replace('<svg', '<svg width="14" height="14"');
+function controlsHTML() {
+  const move = finePointer ? '<span><kbd>←↑↓→</kbd> or <kbd>WASD</kbd>, or click a platform next to the cat</span>'
+    : '<span>Swipe anywhere, or tap a platform next to the cat</span>';
+  const k = finePointer ? [' <kbd>Z</kbd>', ' <kbd>R</kbd>', ' <kbd>H</kbd>', ' <kbd>M</kbd>'] : ['', '', '', ''];
+  return `${move}<span>${ICO('undoBtn')} undo${k[0]}</span><span>${ICO('restartBtn')} restart${k[1]}</span><span>${ICO('hintBtn')} hint${k[2]}</span><span>▦ levels${k[3]}</span>`;
+}
 function buildLegend(items) {
   const el = $('#legend'); el.innerHTML = '';
   for (const [t, a, b, opt] of items) {
@@ -1903,14 +2063,15 @@ function buildLegend(items) {
   }
 }
 // Show the intro for level n the first time the player arrives there.
-function maybeIntro(n) {
+function maybeIntro(n, force) {
   const it = INTROS[n], seen = store.get('intros', {});
-  if (!it || seen[n]) return;
+  if (!it || (seen[n] && !force)) return;
   seen[n] = true; store.set('intros', seen);
   $('#introTitle').textContent = it.title || 'New on this level';
   $('#introLead').textContent = it.lead || '';
   $('#introLead').style.display = it.lead ? '' : 'none';
   $('#introRules').innerHTML = (it.rules || []).map(r => `<li>${r}</li>`).join('');
+  $('#introCtl').innerHTML = it.rules ? controlsHTML() : '';
   buildLegend(it.items);
   const hb = $('#introBtns'); hb.innerHTML = '';
   hb.append(btn(it.btn || 'Got it', closeModals, 'primary'));
@@ -1930,6 +2091,8 @@ addEventListener('keydown', e => {
   if (document.querySelector('.modal.open')) return;
   if (e.code in KEYS) { e.preventDefault(); tryMove(KEYS[e.code]); return; }
   if (e.code === 'KeyR') retry();
+  if (e.code === 'KeyZ' || e.code === 'KeyU' || e.code === 'Backspace') { e.preventDefault(); undo(); }
+  if (e.code === 'KeyH') showHint();
   if (e.code === 'KeyM' || e.code === 'KeyL') showMap(false);
 });
 function cellAt(mx, my) { return [Math.round((mx - lay.ox) / lay.s), Math.round((my - lay.oy) / lay.rowH)]; }
@@ -1953,8 +2116,16 @@ cv.addEventListener('pointermove', e => {
 cv.addEventListener('pointerleave', () => hover = null);
 
 $('#mapBtn').onclick = () => showMap(false);
+$('#undoBtn').onclick = () => { SND.init(); undo(); };
+$('#restartBtn').onclick = () => { SND.init(); retry(); };
+$('#hintBtn').onclick = () => { SND.init(); showHint(); };
+$('#helpBtn').onclick = () => maybeIntro(1, true);
 $('#lvBox').onclick = () => showMap(false);
-const soundIcon = () => $('#soundBtn').textContent = SND.on ? '♪' : '×';
+const SPK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" fill-opacity=".25"/>';
+const soundIcon = () => {
+  $('#soundBtn').innerHTML = SPK + (SND.on ? '<path d="M15.5 9a4.5 4.5 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>' : '<path d="m16 9.5 5 5M21 9.5l-5 5"/></svg>');
+  $('#soundBtn').title = SND.on ? 'Sound on (click to mute)' : 'Sound off (click to unmute)';
+};
 $('#soundBtn').onclick = () => { SND.on = !SND.on; store.set('sound', SND.on); soundIcon(); SND.init(); if (SND.on) SND.hop(0.5); };
 
 /* =================== boot =================== */
@@ -1965,6 +2136,7 @@ resize();
 loadLevel(journey.level);
 requestAnimationFrame(frame);
 setTimeout(() => maybeIntro(LV.n), 300);
+try { window.focus(); cv.focus({ preventScroll: true }); } catch (e) {}
 </script>
 </body>
 </html>
