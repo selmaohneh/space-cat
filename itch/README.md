@@ -32,12 +32,11 @@ To refresh the cover and screenshots after visual changes: `node itch/capture.js
 Page theme suggestion: background `#130f27`, text `#f4efff`, links `#ffd66b`, buttons `#ff9c6b`.
 
 ## 3. Page description
-The description field is a rich-text editor and does **not** understand Markdown. Use `description.html`
-(replace YOUR NAME first) in one of two ways:
-- **Paste as HTML:** in the description editor's toolbar, click the HTML / source-code button (`</>`),
-  paste the file's contents, then click it again to go back to the normal view.
-- **Copy-paste rendered text:** open `description.html` in a browser, select all (Ctrl/Cmd+A), copy,
-  and paste into the description field. Headings, bold and lists come across intact.
+The description field is a rich-text editor: it does **not** understand Markdown, and HTML pasted
+into the normal view shows up as raw `<p>` tags. Use `description.html` like this:
+1. Open `itch/description.html` in a browser (double-click it).
+2. Select all (Ctrl/Cmd+A) and copy.
+3. In the description field, select all, delete, and paste. Headings, bold text and lists come across intact.
 
 ## 4. Before you hit publish
 - Play it once from the itch page itself (draft mode) on a phone and on a computer.
